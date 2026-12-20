@@ -1,0 +1,8 @@
+pandas>=2.0
+numpy>=1.24
+pyyaml>=6.0
+pytest>=7.0
+
+# Optional extras
+matplotlib>=3.7   # saves an equity-curve chart after each backtest
+# yfinance>=0.2   # uncomment to download real prices (scripts/download_data.py)

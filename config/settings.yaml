@@ -1,0 +1,40 @@
+# ─────────────────────────────────────────────────────────────
+# ALGO-BOT settings
+# Change values here instead of editing code.
+# ─────────────────────────────────────────────────────────────
+
+# Which tickers to trade. Each one is backtested separately with
+# its own starting cash.
+# DEMO = synthetic (fake) prices so the bot runs out of the box.
+# For real data: run scripts/download_data.py, then switch to e.g. [SPY]
+# and set data.csv_dir to data/raw.
+symbols: [DEMO]
+
+data:
+  source: csv            # only "csv" for now; live APIs come later
+  csv_dir: data/sample   # folder holding <SYMBOL>.csv files
+  start: null            # e.g. "2020-01-01"; null = use all data
+  end: null
+
+broker:
+  type: paper            # "paper" = simulated fake money; no account needed
+  starting_cash: 10000
+  commission_per_trade: 0.0   # flat $ fee per order
+  slippage_bps: 5             # 5 basis points = 0.05% worse fill on each trade
+
+strategy:
+  name: sma_crossover
+  params:
+    fast_window: 20      # short-term average (days)
+    slow_window: 50      # long-term average (days)
+
+risk:
+  max_position_pct: 0.95      # max share of equity in one position (0-1)
+  stop_loss_pct: 0.08         # exit if price falls 8% below entry; null = off
+  max_drawdown_halt_pct: 0.25 # stop trading if equity falls 25% from its peak; null = off
+
+logging:
+  level: INFO            # DEBUG shows every signal; INFO shows trades
+  file: logs/bot.log
+
+results_dir: results
