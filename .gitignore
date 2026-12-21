@@ -9,6 +9,7 @@ venv/
 # Bot output
 logs/
 results/
+state/
 data/raw/
 
 # Secrets — NEVER commit API keys

@@ -1,8 +1,12 @@
 """ALGO-BOT command line.
 
-    python main.py backtest                    # uses config/settings.yaml
-    python main.py backtest --symbol SPY       # override the symbol list
-    python main.py backtest --config my.yaml --no-save
+    python main.py backtest                      test the strategy on past prices
+    python main.py compare                       all strategies side by side
+    python main.py sweep                         try many settings, check for luck
+    python main.py walkforward                   the honest test, on unseen data
+    python main.py paper                         daily paper trading (fake money)
+
+Add --symbol SPY (repeatable) or --strategy rsi_reversion to any of them.
 """
 
 from __future__ import annotations
@@ -12,97 +16,103 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-from bot.backtest import BacktestEngine, BacktestResult, format_report
-from bot.broker import PaperBroker
+from bot.backtest import BacktestResult, format_comparison, format_report
 from bot.config import Settings, load_settings
-from bot.data import load_bars
-from bot.risk import RiskManager
-from bot.strategies import build_strategy
+from bot.report import build_html
+from bot.research import run_sweep, run_walk_forward
+from bot.research.sweep import format_sweep
+from bot.research.walk_forward import format_walk_forward
+from bot.runner import backtest, load_all
+from bot.strategies import STRATEGIES
 from bot.utils.logger import get_logger, setup_logging
 
 log = get_logger("main")
 
 
-def run_backtest(settings: Settings, symbol: str) -> BacktestResult:
-    bars = load_bars(symbol, settings.data.csv_dir, settings.data.start, settings.data.end)
-    strategy = build_strategy(settings.strategy.name, settings.strategy.params)
-    broker = PaperBroker(settings.broker.starting_cash, settings.broker.commission_per_trade,
-                         settings.broker.slippage_bps)
-    risk = RiskManager(settings.risk)
-    engine = BacktestEngine(strategy, broker, risk, symbol, settings.broker.slippage_bps)
-    return engine.run(bars)
-
-
 def save_result(result: BacktestResult, results_dir: str) -> list[Path]:
     out = Path(results_dir)
     out.mkdir(parents=True, exist_ok=True)
-    stem = f"{dt.date.today().isoformat()}-{result.symbol}-{result.strategy_name}"
-    saved = []
+    stem = out / f"{dt.date.today().isoformat()}-{result.symbol}-{result.strategy_name}"
+    report, equity, trades = (Path(f"{stem}-{end}") for end in ("report.html", "equity.csv", "trades.csv"))
+    fake = any(s.startswith("DEMO") for s in result.symbols)
+    report.write_text(build_html(result, fake_data=fake), encoding="utf-8")
+    result.equity_curve.to_frame().join(result.benchmark_curve).to_csv(equity)
+    result.trades_frame().to_csv(trades, index=False)
+    return [report, equity, trades]
 
-    curves = result.equity_curve.to_frame().join(result.benchmark_curve)
-    path = out / f"{stem}-equity.csv"
-    curves.to_csv(path)
-    saved.append(path)
 
-    path = out / f"{stem}-trades.csv"
-    result.trades_frame().to_csv(path, index=False)
-    saved.append(path)
+def cmd_backtest(args, settings: Settings, bars) -> None:
+    result = backtest(settings, bars)
+    print("\n" + format_report(result.symbol, result.strategy_name, result.metrics))
+    if result.open_positions:
+        held = ", ".join(f"{q} {s}" for s, q in result.open_positions.items())
+        print(f"  (Still holding {held} at the end; valued at the last close.)")
+    if result.halted:
+        print("  (The drawdown halt was triggered during this backtest.)")
+    if not args.no_save:
+        for path in save_result(result, settings.results_dir):
+            print(f"  saved {path}")
 
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        log.info("matplotlib not installed; skipping chart.")
-        return saved
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    ax.plot(curves.index, curves["equity"], label=f"Bot ({result.strategy_name})", linewidth=1.6)
-    ax.plot(curves.index, curves["buy_and_hold"], label="Buy & hold", linewidth=1.2, alpha=0.7)
-    ax.set_title(f"{result.symbol}: equity curve")
-    ax.set_ylabel("Account value ($)")
-    ax.grid(alpha=0.3)
-    ax.legend()
-    fig.tight_layout()
-    path = out / f"{stem}-equity.png"
-    fig.savefig(path, dpi=120)
-    plt.close(fig)
-    saved.append(path)
-    return saved
+def cmd_compare(args, settings: Settings, bars) -> None:
+    print("\n Same prices, same risk rules, different strategies\n")
+    print(format_comparison({name: backtest(settings, bars, name).metrics for name in STRATEGIES}))
+
+
+def cmd_sweep(args, settings: Settings, bars) -> None:
+    print("\n" + format_sweep(run_sweep(settings, bars)))
+
+
+def cmd_walkforward(args, settings: Settings, bars) -> None:
+    print("\n" + format_walk_forward(run_walk_forward(settings, bars)))
+
+
+def cmd_paper(args, settings: Settings, bars) -> None:
+    from bot.paper import drop_unfinished_day, run_paper
+    from bot.paper.session import format_update
+    bars = {s: drop_unfinished_day(df) for s, df in bars.items()}
+    print("\n" + format_update(run_paper(settings, bars, args.replay_from)))
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="ALGO-BOT")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-
-    bt = sub.add_parser("backtest", help="Test the strategy on historical data")
-    bt.add_argument("--config", default="config/settings.yaml")
-    bt.add_argument("--symbol", action="append", help="Override symbols (repeatable)")
-    bt.add_argument("--no-save", action="store_true", help="Don't write results files")
-
-    sub.add_parser("paper", help="Live paper trading (not built yet)")
-
+    commands = {
+        "backtest": (cmd_backtest, "Test the strategy on past prices"),
+        "compare": (cmd_compare, "Run every strategy on the same prices"),
+        "sweep": (cmd_sweep, "Try many settings and check whether the best is just luck"),
+        "walkforward": (cmd_walkforward, "Choose settings on old data, score them on unseen data"),
+        "paper": (cmd_paper, "Handle new trading days with fake money (run once a day)"),
+    }
+    for name, (_, text) in commands.items():
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--config", default="config/settings.yaml")
+        p.add_argument("--symbol", action="append", help="Override the symbols (repeatable)")
+        p.add_argument("--strategy", choices=sorted(STRATEGIES), help="Override the strategy")
+        if name == "backtest":
+            p.add_argument("--no-save", action="store_true", help="Don't write result files")
+        if name == "paper":
+            p.add_argument("--update", action="store_true", help="Download the latest prices first (needs yfinance)")
+            p.add_argument("--replay-from", metavar="YYYY-MM-DD", help="First run only: start in the past and catch up")
     args = parser.parse_args(argv)
 
-    if args.command == "paper":
-        print("Live paper trading isn't built yet. See the Roadmap in README.md.")
+    try:
+        settings = load_settings(args.config)
+        setup_logging(settings.logging.level, settings.logging.file)
+        if args.strategy and args.strategy != settings.strategy.name:
+            settings.strategy.name, settings.strategy.params = args.strategy, {}
+        symbols = list(dict.fromkeys(s.upper() for s in args.symbol)) if args.symbol else settings.symbols
+        if args.command == "paper":
+            settings.data.end = None                     # paper trading always wants the newest prices
+            if args.update:
+                if any(s.startswith("DEMO") for s in symbols):
+                    raise ValueError("DEMO prices are fake and can't be updated. Set real symbols first (see README).")
+                from bot.data.download import download
+                download(symbols, settings.data.csv_dir, settings.data.start or "2015-01-01")
+        commands[args.command][0](args, settings, load_all(settings, symbols))
+    except (ValueError, FileNotFoundError, ConnectionError) as exc:
+        print(f"\nError: {exc}", file=sys.stderr)
         return 1
-
-    settings = load_settings(args.config)
-    setup_logging(settings.logging.level, settings.logging.file)
-    symbols = [s.upper() for s in args.symbol] if args.symbol else settings.symbols
-
-    for symbol in symbols:
-        result = run_backtest(settings, symbol)
-        print()
-        print(format_report(symbol, result.strategy_name, result.metrics))
-        if result.open_position_qty:
-            print(f"  (Still holding {result.open_position_qty} shares at the end; valued at last close.)")
-        if result.halted:
-            print("  (Drawdown halt was triggered during this backtest.)")
-        if not args.no_save:
-            for path in save_result(result, settings.results_dir):
-                print(f"  saved {path}")
     return 0
 
 

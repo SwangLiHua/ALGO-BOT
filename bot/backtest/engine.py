@@ -1,28 +1,24 @@
-"""Backtest engine: replays history one bar at a time, like a time machine.
+"""Backtest engine: replays history one day at a time, like a time machine.
 
-Each day, in this exact order:
-  1. Broker fills yesterday's orders at today's OPEN.
-  2. Broker marks positions to today's CLOSE; we record equity.
-  3. Risk checks: drawdown halt, then stop-loss.
-  4. Strategy sees bars up to TODAY ONLY and returns a signal.
-  5. Risk manager sizes it; order is submitted (fills tomorrow at step 1).
-
-Because the strategy only ever receives `bars.iloc[:i + 1]`, it cannot
-use future data. tests/test_no_lookahead.py proves this.
+The decisions themselves live in bot/trader.py, which paper trading also uses.
+This file only controls what the bot is allowed to see: on each day it hands over
+bars up to THAT day and nothing later. tests/test_no_lookahead.py proves it.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 
 import pandas as pd
 
 from bot.backtest.metrics import compute_metrics
-from bot.broker.base import ClosedTrade, Fill, Order, Side
+from bot.broker.base import ClosedTrade, Fill
 from bot.broker.paper import PaperBroker
 from bot.data.loader import validate_bars
 from bot.risk.manager import RiskManager
-from bot.strategies.base import Signal, Strategy
+from bot.strategies.base import Strategy
+from bot.trader import Trader
 from bot.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -30,93 +26,98 @@ log = get_logger(__name__)
 
 @dataclass
 class BacktestResult:
-    symbol: str
+    symbol: str                    # "SPY", or "PORTFOLIO" when several share the cash
     strategy_name: str
     equity_curve: pd.Series
     benchmark_curve: pd.Series
     fills: list[Fill]
     closed_trades: list[ClosedTrade]
     metrics: dict[str, float] = field(default_factory=dict)
-    open_position_qty: int = 0
+    open_positions: dict[str, int] = field(default_factory=dict)
     halted: bool = False
+    symbols: list[str] = field(default_factory=list)
+    invested_curve: pd.Series | None = None
 
     def trades_frame(self) -> pd.DataFrame:
-        return pd.DataFrame([t.__dict__ for t in self.closed_trades])
+        columns = list(ClosedTrade.__dataclass_fields__)
+        return pd.DataFrame([asdict(t) for t in self.closed_trades], columns=columns)
+
+
+def buy_and_hold(bars: Mapping[str, pd.DataFrame], dates: pd.DatetimeIndex, cash: float) -> pd.Series:
+    """Benchmark: split the cash equally on day one and never touch it (no trading costs)."""
+    growth = []
+    for df in bars.values():
+        close = df["close"].reindex(dates).ffill()
+        first = close.first_valid_index()
+        # Money for a symbol that isn't listed yet waits as cash.
+        growth.append(close.fillna(close[first]) / close[first] if first is not None
+                      else pd.Series(1.0, index=dates))
+    return (sum(growth) / len(growth) * cash).rename("buy_and_hold")
 
 
 class BacktestEngine:
     def __init__(self, strategy: Strategy, broker: PaperBroker, risk: RiskManager,
-                 symbol: str, slippage_bps: float = 0.0):
+                 symbol: str | list[str], slippage_bps: float = 0.0):
         self.strategy = strategy
         self.broker = broker
         self.risk = risk
-        self.symbol = symbol
-        self.slippage = slippage_bps / 10_000
+        self.symbols = [symbol] if isinstance(symbol, str) else list(symbol)
+        self.trader = Trader(strategy, broker, risk, self.symbols, slippage_bps, broker.commission)
 
-    def run(self, bars: pd.DataFrame) -> BacktestResult:
-        validate_bars(bars, self.symbol)
-        if len(bars) <= self.strategy.warmup:
-            raise ValueError(f"{self.symbol}: {len(bars)} bars is not enough; "
-                             f"strategy needs more than {self.strategy.warmup}.")
+    def run(self, bars: pd.DataFrame | Mapping[str, pd.DataFrame],
+            trade_start: pd.Timestamp | None = None, close_at_end: bool = False) -> BacktestResult:
+        """Replay `bars` (one DataFrame, or {symbol: DataFrame}).
 
-        sym = self.symbol
-        equity_points: list[float] = []
-        log.info("Backtesting %s with %r on %d bars (%s to %s)", sym, self.strategy, len(bars),
-                 bars.index[0].date(), bars.index[-1].date())
+        trade_start:  earlier bars are only used to warm up indicators, not to trade.
+        close_at_end: sell everything on the last day, including costs.
+        """
+        if isinstance(bars, pd.DataFrame):
+            if len(self.symbols) != 1:
+                raise ValueError("Several symbols need a {symbol: bars} dictionary.")
+            bars = {self.symbols[0]: bars}
+        missing = [s for s in self.symbols if s not in bars]
+        if missing:
+            raise ValueError(f"No bars given for {missing}.")
+        bars = {s: validate_bars(bars[s], s) for s in self.symbols}
+        for s, df in bars.items():
+            if len(df) <= self.strategy.warmup:
+                raise ValueError(f"{s}: {len(df)} bars is not enough; "
+                                 f"strategy needs more than {self.strategy.warmup}.")
 
-        for i, (ts, bar) in enumerate(bars.iterrows()):
-            # 1-2. fills at open, mark to close
-            self.broker.on_bar(sym, ts, bar)
-            equity = self.broker.get_equity()
-            equity_points.append(equity)
+        dates = pd.DatetimeIndex(sorted(set().union(*(df.index for df in bars.values()))), name="date")
+        if trade_start is not None:
+            dates = dates[dates >= trade_start]
+        if len(dates) < 2:
+            raise ValueError("Need at least 2 trading days to backtest.")
+        ends = {s: df.index.searchsorted(dates, side="right") for s, df in bars.items()}
 
-            # 3. risk checks
-            halted = self.risk.update(equity)
-            position = self.broker.get_position(sym)
-            if self.broker.has_pending(sym):
-                continue
-            if position is not None:
-                if halted:
-                    self.broker.submit_order(Order(sym, Side.SELL, position.qty, "drawdown halt"))
-                    continue
-                if self.risk.stop_loss_hit(position.avg_price, float(bar["close"])):
-                    self.broker.submit_order(Order(sym, Side.SELL, position.qty, "stop loss"))
-                    continue
-            if halted:
-                continue
+        label = self.symbols[0] if len(self.symbols) == 1 else "PORTFOLIO"
+        log.debug("Backtesting %s with %r on %d days", label, self.strategy, len(dates))
+        equity, invested = [], []
+        for i, ts in enumerate(dates):
+            value, _ = self.trader.run_day(ts, {s: df.iloc[: ends[s][i]] for s, df in bars.items()})
+            equity.append(value)
+            invested.append(1 - self.broker.get_cash() / value if value > 0 else 0.0)
 
-            # 4. strategy sees only the past and present
-            signal = self.strategy.generate_signal(bars.iloc[: i + 1])
-            if signal is not Signal.HOLD:
-                log.debug("%s %s signal: %s", ts.date(), sym, signal.value)
-
-            # 5. size & submit
-            if signal is Signal.BUY and position is None:
-                est_price = float(bar["close"]) * (1 + self.slippage)
-                qty = self.risk.size_buy(equity, self.broker.get_cash(), est_price)
-                if qty > 0:
-                    self.broker.submit_order(Order(sym, Side.BUY, qty, "signal: buy"))
-            elif signal is Signal.SELL and position is not None:
-                self.broker.submit_order(Order(sym, Side.SELL, position.qty, "signal: sell"))
-
-        dropped = self.broker.cancel_all()
+        dropped = self.broker.cancel_pending()
         if dropped:
-            log.info("%d order(s) submitted on the last bar were never filled (no next bar).", dropped)
-
-        equity_curve = pd.Series(equity_points, index=bars.index, name="equity")
-        start_cash = self.broker.starting_cash
-        benchmark = (bars["close"] / bars["close"].iloc[0] * start_cash).rename("buy_and_hold")
-        position = self.broker.get_position(sym)
+            log.debug("%d order(s) from the last day were never filled (no next day).", dropped)
+        if close_at_end:
+            self.broker.liquidate(dates[-1])
+            equity[-1] = self.broker.get_equity()
 
         result = BacktestResult(
-            symbol=sym,
+            symbol=label,
             strategy_name=self.strategy.name,
-            equity_curve=equity_curve,
-            benchmark_curve=benchmark,
+            equity_curve=pd.Series(equity, index=dates, name="equity"),
+            benchmark_curve=buy_and_hold(bars, dates, self.broker.starting_cash),
             fills=list(self.broker.fills),
             closed_trades=list(self.broker.closed_trades),
-            open_position_qty=position.qty if position else 0,
+            open_positions={s: self.broker.get_position(s).qty for s in self.broker.open_symbols()},
             halted=self.risk.halted,
+            symbols=self.symbols,
+            invested_curve=pd.Series(invested, index=dates, name="invested"),
         )
-        result.metrics = compute_metrics(equity_curve, result.closed_trades, benchmark)
+        result.metrics = compute_metrics(result.equity_curve, result.closed_trades,
+                                         result.benchmark_curve, result.invested_curve)
         return result

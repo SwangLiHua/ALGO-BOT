@@ -18,7 +18,7 @@ def setup_logging(level: str = "INFO", log_file: str | None = None) -> None:
     for handler in list(root.handlers):
         root.removeHandler(handler)
 
-    formatter = logging.Formatter(_FORMAT, datefmt="%H:%M:%S")
+    formatter = logging.Formatter(_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
     console = logging.StreamHandler()
     console.setFormatter(formatter)
     root.addHandler(console)

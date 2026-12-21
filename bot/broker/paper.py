@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import asdict, replace
 
 import pandas as pd
 
@@ -53,26 +54,104 @@ class PaperBroker(Broker):
         value = sum(p.qty * self._last_price.get(s, p.avg_price) for s, p in self.positions.items())
         return self.cash + value
 
-    # ── simulation ───────────────────────────────────────────
-    def on_bar(self, symbol: str, timestamp: pd.Timestamp, bar: Mapping) -> list[Fill]:
-        """Feed the broker a new bar: fill waiting orders at its open, then mark to its close."""
-        fills: list[Fill] = []
-        remaining: list[Order] = []
-        for order in self._pending:
-            if order.symbol != symbol:
-                remaining.append(order)
-                continue
-            fill = self._execute(order, float(bar["open"]), timestamp)
-            if fill is not None:
-                fills.append(fill)
-        self._pending = remaining
-        self._last_price[symbol] = float(bar["close"])
-        return fills
+    def open_symbols(self) -> list[str]:
+        return list(self.positions)
 
-    def cancel_all(self) -> int:
-        n = len(self._pending)
-        self._pending.clear()
-        return n
+    # ── simulation ───────────────────────────────────────────
+    def on_day(self, timestamp: pd.Timestamp, bars: Mapping[str, Mapping]) -> list[Fill]:
+        """Fill waiting orders at today's open, then value everything at today's close.
+
+        Sells fill before buys so their cash is available. An order for a symbol with
+        no bar today (e.g. trading was halted) keeps waiting for the next bar.
+        """
+        ready = [o for o in self._pending if o.symbol in bars]
+        self._pending = [o for o in self._pending if o.symbol not in bars]
+        ready.sort(key=lambda o: o.side is Side.BUY)   # stable: sells first, order kept
+
+        fills = [self._execute(o, float(bars[o.symbol]["open"]), timestamp) for o in ready]
+
+        for symbol, bar in bars.items():
+            close = float(bar["close"])
+            self._last_price[symbol] = close
+            pos = self.positions.get(symbol)
+            if pos is not None:
+                pos.high_close = max(pos.high_close, close)
+        return [f for f in fills if f is not None]
+
+    def on_bar(self, symbol: str, timestamp: pd.Timestamp, bar: Mapping) -> list[Fill]:
+        """Shortcut for a single symbol."""
+        return self.on_day(timestamp, {symbol: bar})
+
+    def cancel_pending(self, symbol: str | None = None) -> int:
+        keep = [o for o in self._pending if symbol is not None and o.symbol != symbol]
+        cancelled = len(self._pending) - len(keep)
+        self._pending = keep
+        return cancelled
+
+    def liquidate(self, timestamp: pd.Timestamp, reason: str = "end of test") -> list[Fill]:
+        """Sell everything at the last close (with costs), so a test can't end on a free exit."""
+        fills = [self._sell(Order(s, Side.SELL, p.qty, reason), self._last_price[s], timestamp)
+                 for s, p in list(self.positions.items())]
+        return [f for f in fills if f is not None]
+
+    # ── saving and loading (daily paper trading) ─────────────
+    def to_dict(self) -> dict:
+        def plain(item) -> dict:
+            out = {}
+            for k, v in asdict(item).items():
+                out[k] = v.isoformat() if isinstance(v, pd.Timestamp) else v.value if isinstance(v, Side) else v
+            return out
+        return {
+            "starting_cash": self.starting_cash,
+            "cash": self.cash,
+            "positions": [plain(p) for p in self.positions.values()],
+            "pending": [plain(o) for o in self._pending],
+            "fills": [plain(f) for f in self.fills],
+            "closed_trades": [plain(t) for t in self.closed_trades],
+            "last_price": dict(self._last_price),
+        }
+
+    def load_dict(self, state: dict) -> None:
+        ts = pd.Timestamp
+        self.starting_cash = state["starting_cash"]
+        self.cash = state["cash"]
+        self.positions = {p["symbol"]: Position(**{**p, "opened_at": ts(p["opened_at"])})
+                          for p in state["positions"]}
+        self._pending = [Order(**{**o, "side": Side(o["side"])}) for o in state["pending"]]
+        self.fills = [Fill(**{**f, "side": Side(f["side"]), "timestamp": ts(f["timestamp"])})
+                      for f in state["fills"]]
+        self.closed_trades = [ClosedTrade(**{**t, "entry_time": ts(t["entry_time"]),
+                                             "exit_time": ts(t["exit_time"])})
+                              for t in state["closed_trades"]]
+        self._last_price = dict(state["last_price"])
+
+    def rescale(self, symbol: str, new_last_close: float) -> None:
+        """Adjust a holding after a split or dividend rewrote the price history.
+
+        Data providers shrink old prices when a stock splits or pays a dividend. Without
+        this, a 2-for-1 split would look like a 50% crash and trigger the stop-loss.
+        The value of the holding is unchanged; rounding leftovers go to cash.
+        """
+        old = self._last_price.get(symbol)
+        if not old or abs(new_last_close / old - 1) < 1e-6:
+            return
+        factor = new_last_close / old
+        pos = self.positions.get(symbol)
+        new_qty = None
+        if pos is not None:
+            new_qty = max(round(pos.qty / factor), 1)
+            self.cash += pos.qty * old - new_qty * new_last_close
+            pos.avg_price *= pos.qty / new_qty
+            pos.high_close *= factor
+            pos.qty = new_qty
+        self._pending = [
+            o if o.symbol != symbol else
+            replace(o, qty=new_qty if o.side is Side.SELL and new_qty else max(round(o.qty / factor), 1))
+            for o in self._pending
+        ]
+        self._last_price[symbol] = new_last_close
+        log.warning("%s price history was rescaled by %.4f (split or dividend); holding adjusted.",
+                    symbol, factor)
 
     def _execute(self, order: Order, open_price: float, ts: pd.Timestamp) -> Fill | None:
         if order.side is Side.BUY:
@@ -93,7 +172,7 @@ class PaperBroker(Broker):
         self.cash -= cost
         pos = self.positions.get(order.symbol)
         if pos is None:
-            self.positions[order.symbol] = Position(order.symbol, qty, cost / qty, ts)
+            self.positions[order.symbol] = Position(order.symbol, qty, cost / qty, ts, price)
         else:
             total_cost = pos.qty * pos.avg_price + cost
             pos.qty += qty

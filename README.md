@@ -1,112 +1,161 @@
 # ALGO-BOT
 
-A modular **algorithmic trading bot** written in Python, built as a learning project.
-It currently **backtests** strategies on historical data with a **simulated (paper) broker**.
-No brokerage account or real money is involved.
+A modular **algorithmic trading bot** in Python, built as a learning project.
+It **backtests** strategies on past prices, checks whether good results are **just luck**,
+and **paper trades** daily with fake money. It cannot trade real money.
 
-> ⚠️ **Educational project, not financial advice.** Backtest results, especially on the
-> included synthetic `DEMO` data, say nothing about future real-world performance.
-
----
+> **Educational project, not financial advice.** Results on the included `DEMO` data
+> (randomly generated) say nothing about real markets.
 
 ## Quickstart
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+.venv\Scripts\activate             # Mac/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-python scripts/make_sample_data.py # writes FAKE prices to data/sample/DEMO.csv
-python main.py backtest            # run the strategy, print stats, save results/
-python -m pytest                   # run the test suite
+python main.py backtest            # test the strategy; writes an HTML report to results/
+python main.py compare             # all strategies side by side
+python main.py sweep               # try many settings, check the winner for luck
+python main.py walkforward         # the honest test: score on unseen data
+python main.py paper               # daily paper trading
+python -m pytest                   # run the tests (about a minute)
 ```
+
+Add `--symbol SPY` (repeatable) or `--strategy rsi_reversion` to any `main.py` command.
 
 ### Use real prices
+
 ```bash
 pip install yfinance
-python scripts/download_data.py SPY --start 2015-01-01   # -> data/raw/SPY.csv
+python scripts/download_data.py SPY QQQ --start 2010-01-01
 ```
-Then in `config/settings.yaml` set `symbols: [SPY]` and `data.csv_dir: data/raw`.
 
----
+Then in `config/settings.yaml` set `symbols: [SPY, QQQ]` and `data.csv_dir: data/raw`.
+
+## The order to do things in
+
+1. **`backtest`**: does the idea work at all?
+2. **`sweep`**: which settings did best, and is that more than luck?
+3. **`walkforward`**: do settings chosen on old data still work on data they never saw?
+4. **`paper`**: does it hold up for months on prices that didn't exist when you built it?
+
+Most ideas die at step 2 or 3. That's the tools doing their job.
+
+## Strategies
+
+| Name | Buys when | Sells when | Weak spot |
+|---|---|---|---|
+| `sma_crossover` | 20-day average crosses above the 50-day | It crosses back below | Choppy, sideways markets |
+| `rsi_reversion` | RSI drops below 30 (sharp fall) | RSI recovers to 55 | Prices that keep on falling |
+
+## Safety rules (`risk:` in the settings)
+
+| Rule | Setting | Default |
+|---|---|---|
+| Biggest position | `max_position_pct` | 33% of the account |
+| Most positions at once | `max_open_positions` | 3 |
+| Stop-loss | `stop_loss_pct` | 8% below what you paid |
+| Drawdown halt | `max_drawdown_halt_pct` | Sell all and stop at 25% below the peak |
+| Trailing stop | `trailing_stop_pct`, `trailing_start_pct` | off |
+| Take-profit | `take_profit_pct` | off |
+| Cooldown after a sale | `cooldown_days` | off |
+| Stop-loss guard | `stop_guard_count`, `..._window_days`, `..._pause_days` | off |
+| Volatility-based sizing | `risk_per_trade_pct`, `atr_period`, `atr_multiple` | off |
+
+Turn on one at a time and compare, so you can see what each one does.
+Rules are checked at the close and the sale happens at the next open, so a sudden overnight
+drop can lose more than the stop-loss percentage.
+
+## Daily paper trading
+
+Run this once per trading day, **after 4:15 pm New York time**:
+
+```bash
+python main.py paper --update      # --update downloads the newest prices first
+```
+
+The bot remembers its positions in `state/paper_state.json`. Running it twice is harmless,
+and if you miss days it catches up. To start over (also after a drawdown halt), delete that file.
+To see it work on demo data: `python main.py paper --replay-from 2023-01-03`.
+
+### Optional: Alpaca paper account
+
+This sends fake-money orders to [Alpaca](https://alpaca.markets) so they fill at real market prices.
+
+1. Create a **paper-only** account and paper API keys. Check their age rules with a parent first.
+2. Set the keys as environment variables. **Never put keys in a file in this project.**
+   ```powershell
+   $env:APCA_API_KEY_ID = "..."
+   $env:APCA_API_SECRET_KEY = "..."
+   ```
+3. In the settings, set `paper.broker: alpaca_paper` and a new `paper.state_file`.
+
+Alpaca mode sizes trades from the Alpaca account balance, not `starting_cash`. It refuses to
+trade while the market is open or when prices are out of date. If you miss days, it skips old signals.
 
 ## How it works
 
 ```
-  ┌──────────┐   bars   ┌──────────┐  signal  ┌──────────────┐  order  ┌──────────────┐
-  │   Data   │ ───────▶ │ Strategy │ ───────▶ │ Risk manager │ ──────▶ │    Broker    │
-  │  (CSV)   │          │ BUY/SELL │          │ size + veto  │         │ (paper/fake) │
-  └──────────┘          └──────────┘          └──────────────┘         └──────────────┘
-                              ▲                                               │
-                              └──────────── Backtest engine (day by day) ◀────┘
+ prices -> Strategy -> Risk manager -> Broker
+           buy/sell?   how much?       fills at the next open
 ```
 
-Each simulated day:
-1. Yesterday's orders fill at **today's open** (+ slippage, + commission).
-2. Positions are valued at **today's close**.
-3. Risk checks run: **drawdown halt**, then **stop-loss**.
-4. The strategy sees **only bars up to today** and returns BUY / SELL / HOLD.
-5. The risk manager sizes the trade and an order is queued for tomorrow.
-
-`tests/test_no_lookahead.py` proves the bot can't use future data: it scrambles all
-prices after day *k* and checks that every decision up to day *k* stays identical.
-
-## Project layout
+`bot/trader.py` holds the daily routine. **Backtests and paper trading both run that same code**,
+so they can't drift apart.
 
 | Path | What it does |
 |---|---|
-| `config/settings.yaml` | All knobs: symbols, cash, fees, strategy params, risk limits |
-| `bot/data/` | Load and validate OHLCV bars; synthetic data generator |
-| `bot/strategies/` | `Strategy` base class + `SMACrossover` example + registry |
-| `bot/risk/` | Position sizing, stop-loss, max-drawdown circuit breaker |
-| `bot/broker/` | `Broker` interface + `PaperBroker` (simulated fills) |
-| `bot/backtest/` | Engine that replays history + performance metrics |
-| `main.py` | Command line entry point |
-| `scripts/` | Make sample data / download real data |
-| `tests/` | pytest suite |
+| `config/settings.yaml` | Every setting |
+| `bot/trader.py` | The daily routine |
+| `bot/strategies/` | When to buy and sell |
+| `bot/risk/` | How much to buy, when to get out, when to stop |
+| `bot/broker/` | Simulated broker and Alpaca paper connection |
+| `bot/backtest/` | Replays history, computes statistics |
+| `bot/research/` | Parameter sweep, luck check, walk-forward |
+| `bot/paper/` | Daily paper trading with saved memory |
+| `bot/report/` | HTML report |
+| `bot/data/` | Loads, checks and downloads prices |
+| `tests/` | The test suite; GitHub also runs it on every push |
 
-## Reading the report
+## Reading the numbers
 
-| Metric | Meaning |
+| Number | Meaning |
 |---|---|
-| **Total return / CAGR** | Overall gain / average yearly gain |
-| **Volatility** | How bumpy daily returns are (annualized) |
-| **Sharpe ratio** | Return per unit of risk. Above ~1 is decent |
-| **Max drawdown** | Worst peak-to-bottom drop you'd have lived through |
-| **Win rate** | % of closed trades that made money |
-| **Buy & hold** | Benchmark: just buying on day 1 and holding. Beat this or the bot adds nothing |
+| **Sharpe ratio** | Return per unit of bumpiness. Around 1 is decent |
+| **Sortino ratio** | Same, but only downward bumps count |
+| **Max drawdown** | Worst drop from a high point |
+| **Calmar ratio** | Yearly return divided by max drawdown |
+| **Profit factor** | Dollars won / dollars lost. Below 1 loses money |
+| **Time invested** | Average share of the account in stocks |
+| **Buy & hold** | Splitting the money equally on day 1 and doing nothing. The bar to beat |
 
 ## Adding a strategy
 
-1. Create `bot/strategies/my_strategy.py`:
-   ```python
-   from .base import Signal, Strategy
+1. Copy `bot/strategies/rsi_reversion.py` and change the rules.
+2. Add it to `STRATEGIES` in `bot/strategies/__init__.py`.
+3. Add its settings under `strategy_params` and `sweep` in `config/settings.yaml`.
+4. Add a test.
 
-   class MyStrategy(Strategy):
-       name = "my_strategy"
-       def __init__(self, lookback: int = 14):
-           self.lookback = lookback
-       @property
-       def warmup(self) -> int:
-           return self.lookback
-       def generate_signal(self, history):
-           ...  # return Signal.BUY / Signal.SELL / Signal.HOLD
-   ```
-2. Register it in `bot/strategies/__init__.py` (`STRATEGIES` dict).
-3. Set `strategy.name: my_strategy` in `config/settings.yaml`.
-4. Add a test in `tests/`.
+## Limits to know about
 
-## Current limitations
-
-- Long-only (no short selling), market orders only, daily bars.
-- Each symbol is backtested separately with its own cash (no shared portfolio yet).
-- The SMA strategy acts only on the **crossing moment**, so it won't enter mid-trend.
+- Only buys and sells stocks it owns (no shorting), once a day, whole shares.
+- Testing only on companies that exist today hides the ones that failed (survivorship bias).
+  Broad funds like SPY avoid most of this.
+- Real trades can fill worse than the simulated 0.05% slippage.
 
 ## Roadmap
 
-- [ ] Second strategy (RSI mean reversion) to compare against SMA crossover
-- [ ] Walk-forward / out-of-sample testing to catch overfitting
-- [ ] Multi-symbol portfolio with shared cash
-- [ ] Parameter sweep tool (with overfitting warnings)
-- [ ] Live **paper** trading against a broker's paper-trading API
-- [ ] Live trading (only after long paper-trading results; requires an adult/custodial account)
+- [x] RSI strategy and side-by-side comparison
+- [x] Shared-cash portfolio
+- [x] Parameter sweep with luck check
+- [x] Walk-forward testing
+- [x] Daily paper trading (local and Alpaca paper)
+- [ ] Months of paper-trading results
+- [ ] Real money: left out on purpose. Needs the step above and an adult/custodial account.
+
+## Credits
+
+Ideas (not code): trailing stop, cooldown and stop-loss guard from
+[Freqtrade](https://github.com/freqtrade/freqtrade); Deflated Sharpe Ratio from
+Bailey & Lopez de Prado (2014).

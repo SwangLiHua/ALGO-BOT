@@ -1,40 +1,81 @@
 # ─────────────────────────────────────────────────────────────
-# ALGO-BOT settings
-# Change values here instead of editing code.
+# ALGO-BOT settings. Change values here instead of editing code.
+# "null" means off. 0.08 means 8%. "Days" are trading days.
 # ─────────────────────────────────────────────────────────────
 
-# Which tickers to trade. Each one is backtested separately with
-# its own starting cash.
-# DEMO = synthetic (fake) prices so the bot runs out of the box.
-# For real data: run scripts/download_data.py, then switch to e.g. [SPY]
-# and set data.csv_dir to data/raw.
-symbols: [DEMO]
+# Tickers to trade. They all share one pot of cash. If several want to buy on
+# the same day, the ones listed first go first.
+# DEMO, DEMO2 and DEMO3 are FAKE prices so the bot runs out of the box.
+# For real prices: python scripts/download_data.py SPY QQQ
+# then set symbols: [SPY, QQQ] and data.csv_dir: data/raw
+symbols: [DEMO, DEMO2, DEMO3]
 
 data:
-  source: csv            # only "csv" for now; live APIs come later
+  source: csv
   csv_dir: data/sample   # folder holding <SYMBOL>.csv files
-  start: null            # e.g. "2020-01-01"; null = use all data
+  start: null            # e.g. "2020-01-01"; null = use everything
   end: null
 
 broker:
-  type: paper            # "paper" = simulated fake money; no account needed
+  type: paper                 # simulated fake money
   starting_cash: 10000
   commission_per_trade: 0.0   # flat $ fee per order
-  slippage_bps: 5             # 5 basis points = 0.05% worse fill on each trade
+  slippage_bps: 5             # 5 = every trade fills 0.05% worse than the open
 
 strategy:
-  name: sma_crossover
-  params:
-    fast_window: 20      # short-term average (days)
-    slow_window: 50      # long-term average (days)
+  name: sma_crossover         # sma_crossover or rsi_reversion
+
+strategy_params:
+  sma_crossover:
+    fast_window: 20
+    slow_window: 50
+  rsi_reversion:
+    period: 14
+    oversold: 30              # buy when RSI drops below this
+    exit_level: 55            # sell when RSI recovers to this
 
 risk:
-  max_position_pct: 0.95      # max share of equity in one position (0-1)
-  stop_loss_pct: 0.08         # exit if price falls 8% below entry; null = off
-  max_drawdown_halt_pct: 0.25 # stop trading if equity falls 25% from its peak; null = off
+  # How much to buy
+  max_position_pct: 0.33      # at most a third of the account in one symbol
+  max_open_positions: 3
+  risk_per_trade_pct: null    # e.g. 0.01: size trades so a normal bad move costs about 1%
+  atr_period: 14              # days used to measure how jumpy a stock is
+  atr_multiple: 2.0           # a "normal bad move" = this many average daily ranges
+
+  # When to get out
+  stop_loss_pct: 0.08         # fell 8% below what we paid
+  trailing_stop_pct: null     # e.g. 0.10: fell 10% below its best close since buying
+  trailing_start_pct: 0.0     # only start trailing after a gain this big
+  take_profit_pct: null       # e.g. 0.20: rose 20% above what we paid
+
+  # When to stop buying (selling is always allowed)
+  cooldown_days: 0            # e.g. 5: leave a symbol alone for 5 days after selling it
+  stop_guard_count: null      # e.g. 3: after this many losing stops...
+  stop_guard_window_days: 20  # ...within this many days...
+  stop_guard_pause_days: 10   # ...buy nothing for this long
+  max_drawdown_halt_pct: 0.25 # down 25% from the peak: sell everything and stop
+
+# Settings to try in `python main.py sweep` and `walkforward`.
+# More combinations = more chances for a lucky winner. Keep this small.
+sweep:
+  sma_crossover:
+    fast_window: [10, 20, 30]
+    slow_window: [50, 100, 150]
+  rsi_reversion:
+    period: [7, 14]
+    oversold: [25, 30, 35]
+    exit_level: [50, 60]
+
+walk_forward:
+  train_days: 504             # about 2 years to choose settings
+  test_days: 126              # about 6 months to test them on unseen prices
+
+paper:
+  broker: local               # local (no account needed) or alpaca_paper
+  state_file: state/paper_state.json
 
 logging:
-  level: INFO            # DEBUG shows every signal; INFO shows trades
+  level: INFO                 # DEBUG shows every signal
   file: logs/bot.log
 
 results_dir: results

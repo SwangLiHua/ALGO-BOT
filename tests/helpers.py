@@ -13,3 +13,17 @@ def make_bars(closes: list[float], opens: list[float] | None = None,
     df["low"] = df[["open", "close"]].min(axis=1) * 0.99
     df["volume"] = 1_000_000.0
     return df[["open", "high", "low", "close", "volume"]]
+
+
+def make_settings(tmp_path=None, **risk):
+    """Default settings with chosen risk rules; everything not named is switched off."""
+    from bot.config import (BrokerConfig, DataConfig, LoggingConfig, PaperConfig, RiskConfig, Settings,
+                            StrategyConfig, WalkForwardConfig)
+    rules = {"max_position_pct": 0.95, "stop_loss_pct": None, "max_drawdown_halt_pct": None, **risk}
+    return Settings(
+        symbols=["AAA"], data=DataConfig(), broker=BrokerConfig(),
+        strategy=StrategyConfig("sma_crossover", {"fast_window": 5, "slow_window": 15}),
+        risk=RiskConfig(**rules), logging=LoggingConfig(),
+        walk_forward=WalkForwardConfig(120, 40),
+        paper=PaperConfig(state_file=str(tmp_path / "state.json") if tmp_path else "state.json"),
+    )
