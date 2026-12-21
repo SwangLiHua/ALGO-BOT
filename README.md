@@ -18,6 +18,7 @@ python main.py backtest            # test the strategy; writes an HTML report to
 python main.py compare             # all strategies side by side
 python main.py sweep               # try many settings, check the winner for luck
 python main.py walkforward         # the honest test: score on unseen data
+python main.py rsistudy            # does RSI improve the other strategies?
 python main.py paper               # daily paper trading
 python -m pytest                   # run the tests (about a minute)
 ```
@@ -48,6 +49,23 @@ Most ideas die at step 2 or 3. That's the tools doing their job.
 |---|---|---|---|
 | `sma_crossover` | 20-day average crosses above the 50-day | It crosses back below | Choppy, sideways markets |
 | `rsi_reversion` | RSI drops below 30 (sharp fall) | RSI recovers to 55 | Prices that keep on falling |
+| `breakout` | New 55-day high | New 20-day low | False breakouts |
+| `bollinger` | Unusually sharp dip (2 standard deviations) | Back at the 20-day average | Crashes |
+| `trend_200` | Price is above its 200-day average | Price is below it | Wobbling around the average |
+
+### RSI as a helper
+
+Any strategy can ask RSI for a second opinion before it buys. In `config/settings.yaml`:
+
+```yaml
+strategy_params:
+  breakout:
+    rsi_mode: confirm      # confirm: RSI must agree. dont_chase: skip if it ran up too far. null: off
+    rsi_level: 60
+```
+
+It's **off by default**, because on real 2019-2026 prices it didn't clearly help any strategy.
+See [the study](docs/2026-12-21-rsi-study.md).
 
 ## Safety rules (`risk:` in the settings)
 
@@ -112,7 +130,8 @@ so they can't drift apart.
 | `bot/risk/` | How much to buy, when to get out, when to stop |
 | `bot/broker/` | Simulated broker and Alpaca paper connection |
 | `bot/backtest/` | Replays history, computes statistics |
-| `bot/research/` | Parameter sweep, luck check, walk-forward |
+| `bot/research/` | Parameter sweep, luck check, walk-forward, RSI study |
+| `docs/` | Study results |
 | `bot/paper/` | Daily paper trading with saved memory |
 | `bot/report/` | HTML report |
 | `bot/data/` | Loads, checks and downloads prices |
@@ -147,6 +166,7 @@ so they can't drift apart.
 ## Roadmap
 
 - [x] RSI strategy and side-by-side comparison
+- [x] Breakout, Bollinger and 200-day trend strategies, RSI helper, and a study on real prices
 - [x] Shared-cash portfolio
 - [x] Parameter sweep with luck check
 - [x] Walk-forward testing

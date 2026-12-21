@@ -31,7 +31,7 @@ def config(tmp_path):
 @pytest.mark.parametrize("command, expected", [
     (["backtest"], "report.html"), (["backtest", "--symbol", "DEMO", "--strategy", "rsi_reversion"], "rsi_reversion"),
     (["compare"], "buy & hold"), (["sweep", "--symbol", "DEMO"], "LIKELY LUCK"),
-    (["walkforward", "--symbol", "DEMO"], "Unseen data"), (["paper", "--replay-from", "2023-06-01"], "fake money"),
+    (["walkforward", "--symbol", "DEMO"], "Unseen data"), (["rsistudy", "--symbol", "DEMO"], "verdict"), (["paper", "--replay-from", "2023-06-01"], "fake money"),
 ])
 def test_every_command_works(config, capsys, command, expected):
     assert main.main([*command, "--config", config]) == 0

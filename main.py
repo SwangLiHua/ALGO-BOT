@@ -4,6 +4,7 @@
     python main.py compare                       all strategies side by side
     python main.py sweep                         try many settings, check for luck
     python main.py walkforward                   the honest test, on unseen data
+    python main.py rsistudy                      does RSI improve the other strategies?
     python main.py paper                         daily paper trading (fake money)
 
 Add --symbol SPY (repeatable) or --strategy rsi_reversion to any of them.
@@ -19,7 +20,8 @@ from pathlib import Path
 from bot.backtest import BacktestResult, format_comparison, format_report
 from bot.config import Settings, load_settings
 from bot.report import build_html
-from bot.research import run_sweep, run_walk_forward
+from bot.research import run_rsi_study, run_sweep, run_walk_forward
+from bot.research.rsi_study import format_rsi_study
 from bot.research.sweep import format_sweep
 from bot.research.walk_forward import format_walk_forward
 from bot.runner import backtest, load_all
@@ -67,6 +69,10 @@ def cmd_walkforward(args, settings: Settings, bars) -> None:
     print("\n" + format_walk_forward(run_walk_forward(settings, bars)))
 
 
+def cmd_rsistudy(args, settings: Settings, bars) -> None:
+    print("\n" + format_rsi_study(*run_rsi_study(settings, bars, args.exam_start)))
+
+
 def cmd_paper(args, settings: Settings, bars) -> None:
     from bot.paper import drop_unfinished_day, run_paper
     from bot.paper.session import format_update
@@ -82,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         "compare": (cmd_compare, "Run every strategy on the same prices"),
         "sweep": (cmd_sweep, "Try many settings and check whether the best is just luck"),
         "walkforward": (cmd_walkforward, "Choose settings on old data, score them on unseen data"),
+        "rsistudy": (cmd_rsistudy, "Test every strategy with and without the RSI helper"),
         "paper": (cmd_paper, "Handle new trading days with fake money (run once a day)"),
     }
     for name, (_, text) in commands.items():
@@ -91,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--strategy", choices=sorted(STRATEGIES), help="Override the strategy")
         if name == "backtest":
             p.add_argument("--no-save", action="store_true", help="Don't write result files")
+        if name == "rsistudy":
+            p.add_argument("--exam-start", metavar="YYYY-MM-DD", help="First day of the exam (default: last 40%%)")
         if name == "paper":
             p.add_argument("--update", action="store_true", help="Download the latest prices first (needs yfinance)")
             p.add_argument("--replay-from", metavar="YYYY-MM-DD", help="First run only: start in the past and catch up")

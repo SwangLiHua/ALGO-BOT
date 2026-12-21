@@ -39,16 +39,9 @@ class SMACrossover(Strategy):
     def generate_signal(self, history: pd.DataFrame) -> Signal:
         if len(history) < self.warmup:
             return Signal.HOLD
-
-        closes = history["close"].iloc[-self.warmup:]
-        today = closes
-        yesterday = closes.iloc[:-1]
-
-        fast_now = today.iloc[-self.fast_window:].mean()
-        slow_now = today.iloc[-self.slow_window:].mean()
-        fast_prev = yesterday.iloc[-self.fast_window:].mean()
-        slow_prev = yesterday.iloc[-self.slow_window:].mean()
-
+        closes = history["close"].to_numpy()[-self.warmup:]
+        fast_now, slow_now = closes[-self.fast_window:].mean(), closes[1:].mean()
+        fast_prev, slow_prev = closes[-self.fast_window - 1:-1].mean(), closes[:-1].mean()
         if fast_prev <= slow_prev and fast_now > slow_now:
             return Signal.BUY
         if fast_prev >= slow_prev and fast_now < slow_now:

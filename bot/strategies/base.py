@@ -23,6 +23,8 @@ class Signal(str, Enum):
 class Strategy(ABC):
     #: Short id used in config/settings.yaml (strategy.name)
     name: str = "base"
+    #: "trend" = buys strength, "dip" = buys weakness. Tells the RSI helper what to look for.
+    style: str = "trend"
 
     @property
     @abstractmethod

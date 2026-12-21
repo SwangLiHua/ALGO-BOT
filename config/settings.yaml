@@ -23,7 +23,7 @@ broker:
   slippage_bps: 5             # 5 = every trade fills 0.05% worse than the open
 
 strategy:
-  name: sma_crossover         # sma_crossover or rsi_reversion
+  name: sma_crossover         # sma_crossover, rsi_reversion, breakout, bollinger or trend_200
 
 strategy_params:
   sma_crossover:
@@ -33,6 +33,18 @@ strategy_params:
     period: 14
     oversold: 30              # buy when RSI drops below this
     exit_level: 55            # sell when RSI recovers to this
+  breakout:
+    entry_days: 55            # buy a new 55-day high
+    exit_days: 20             # sell a new 20-day low
+  bollinger:
+    window: 20
+    width: 2.0                # how unusual a dip must be (standard deviations)
+  trend_200:
+    window: 200               # own it only above its 200-day average
+
+  # RSI as a helper: add these lines under any strategy above.
+  #   rsi_mode: confirm       # confirm or dont_chase; null = off
+  #   rsi_level: 50           # see bot/strategies/rsi_helper.py
 
 risk:
   # How much to buy
@@ -65,6 +77,14 @@ sweep:
     period: [7, 14]
     oversold: [25, 30, 35]
     exit_level: [50, 60]
+  breakout:
+    entry_days: [20, 55, 100]
+    exit_days: [10, 20]
+  bollinger:
+    window: [10, 20, 30]
+    width: [1.5, 2.0, 2.5]
+  trend_200:
+    window: [100, 150, 200, 250]
 
 walk_forward:
   train_days: 504             # about 2 years to choose settings

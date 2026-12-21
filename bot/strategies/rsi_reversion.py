@@ -46,6 +46,7 @@ def rsi(closes: np.ndarray, period: int) -> float:
 
 class RSIReversion(Strategy):
     name = "rsi_reversion"
+    style = "dip"
 
     def __init__(self, period: int = 14, oversold: float = 30, exit_level: float = 55):
         self.period = int(period)

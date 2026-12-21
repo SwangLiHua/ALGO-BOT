@@ -147,9 +147,9 @@ def format_comparison(metrics: dict[str, dict[str, float]]) -> str:
         ("Win rate", "win_rate", lambda x: _pct(x).lstrip("+"), None),
         ("Profit factor", "profit_factor", _num, None),
     ]
-    header = f"  {'':<14}" + "".join(f"{n:>16}" for n in names) + f"{'buy & hold':>16}"
+    header = f"  {'':<14}" + "".join(f"{n:>15}" for n in names) + f"{'buy & hold':>14}"
     lines = [header, "  " + "-" * (len(header) - 2)]
     for label, key, fmt, bench in rows:
-        cells = "".join(f"{fmt(metrics[n][key]):>16}" for n in names)
-        lines.append(f"  {label:<14}{cells}{fmt(bench) if bench is not None else '-':>16}")
+        cells = "".join(f"{fmt(metrics[n][key]):>15}" for n in names)
+        lines.append(f"  {label:<14}{cells}{fmt(bench) if bench is not None else '-':>14}")
     return "\n".join(lines)
