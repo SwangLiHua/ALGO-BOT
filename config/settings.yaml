@@ -23,7 +23,8 @@ broker:
   slippage_bps: 5             # 5 = every trade fills 0.05% worse than the open
 
 strategy:
-  name: sma_crossover         # sma_crossover, rsi_reversion, breakout, bollinger or trend_200
+  name: sma_crossover         # sma_crossover, rsi_reversion, breakout, bollinger, trend_200
+                              # or team (all five together, and it learns)
 
 strategy_params:
   sma_crossover:
@@ -89,6 +90,16 @@ sweep:
 walk_forward:
   train_days: 504             # about 2 years to choose settings
   test_days: 126              # about 6 months to test them on unseen prices
+
+learning:                     # only used when strategy.name is "team" (all strategies together)
+  mode: trial                 # none: no learning. on: the learner always decides.
+                              # trial: it only decides while it's beating the plain team
+  risk_memory: fund           # learn from finished trades which funds are wild, and bet less on them
+  volatility_sizing: true     # also bet less on funds that are jumpy right now
+  practice_days: 1260         # past days to learn from before the first paper trade (about 5 years)
+  # These two learners lost to the plain team in the study, so they're off:
+  coach_halflife_days: null   # e.g. 252: shift money to strategies that did well lately
+  scorer: null                # skip or tilt: avoid or shrink trades that look like past losers
 
 paper:
   broker: local               # local (no account needed) or alpaca_paper

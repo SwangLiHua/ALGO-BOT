@@ -5,9 +5,10 @@
     python main.py sweep                         try many settings, check for luck
     python main.py walkforward                   the honest test, on unseen data
     python main.py rsistudy                      does RSI improve the other strategies?
+    python main.py learnstudy                    does learning from its own trades help?
     python main.py paper                         daily paper trading (fake money)
 
-Add --symbol SPY (repeatable) or --strategy rsi_reversion to any of them.
+Add --symbol SPY (repeatable) or --strategy team to any of them.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from pathlib import Path
 from bot.backtest import BacktestResult, format_comparison, format_report
 from bot.config import Settings, load_settings
 from bot.report import build_html
-from bot.research import run_rsi_study, run_sweep, run_walk_forward
+from bot.research import run_learning_study, run_rsi_study, run_sweep, run_walk_forward
+from bot.research.learning_study import format_learning_study
 from bot.research.rsi_study import format_rsi_study
 from bot.research.sweep import format_sweep
 from bot.research.walk_forward import format_walk_forward
@@ -49,6 +51,8 @@ def cmd_backtest(args, settings: Settings, bars) -> None:
     if result.open_positions:
         held = ", ".join(f"{q} {s}" for s, q in result.open_positions.items())
         print(f"  (Still holding {held} at the end; valued at the last close.)")
+    if result.trader is not None:
+        print("\n What it has learned\n" + "\n".join(f"  {line}" for line in result.trader.lessons()))
     if result.halted:
         print("  (The drawdown halt was triggered during this backtest.)")
     if not args.no_save:
@@ -58,7 +62,7 @@ def cmd_backtest(args, settings: Settings, bars) -> None:
 
 def cmd_compare(args, settings: Settings, bars) -> None:
     print("\n Same prices, same risk rules, different strategies\n")
-    print(format_comparison({name: backtest(settings, bars, name).metrics for name in STRATEGIES}))
+    print(format_comparison({name: backtest(settings, bars, name).metrics for name in [*STRATEGIES, "team"]}))
 
 
 def cmd_sweep(args, settings: Settings, bars) -> None:
@@ -71,6 +75,11 @@ def cmd_walkforward(args, settings: Settings, bars) -> None:
 
 def cmd_rsistudy(args, settings: Settings, bars) -> None:
     print("\n" + format_rsi_study(*run_rsi_study(settings, bars, args.exam_start)))
+
+
+def cmd_learnstudy(args, settings: Settings, bars) -> None:
+    exam = load_all(settings, [s.upper() for s in args.exam_symbol]) if args.exam_symbol else None
+    print("\n" + format_learning_study(run_learning_study(settings, bars, exam)))
 
 
 def cmd_paper(args, settings: Settings, bars) -> None:
@@ -89,15 +98,18 @@ def main(argv: list[str] | None = None) -> int:
         "sweep": (cmd_sweep, "Try many settings and check whether the best is just luck"),
         "walkforward": (cmd_walkforward, "Choose settings on old data, score them on unseen data"),
         "rsistudy": (cmd_rsistudy, "Test every strategy with and without the RSI helper"),
+        "learnstudy": (cmd_learnstudy, "Test whether learning from its own trades helps"),
         "paper": (cmd_paper, "Handle new trading days with fake money (run once a day)"),
     }
     for name, (_, text) in commands.items():
         p = sub.add_parser(name, help=text)
         p.add_argument("--config", default="config/settings.yaml")
         p.add_argument("--symbol", action="append", help="Override the symbols (repeatable)")
-        p.add_argument("--strategy", choices=sorted(STRATEGIES), help="Override the strategy")
+        p.add_argument("--strategy", choices=[*sorted(STRATEGIES), "team"], help="Override the strategy")
         if name == "backtest":
             p.add_argument("--no-save", action="store_true", help="Don't write result files")
+        if name == "learnstudy":
+            p.add_argument("--exam-symbol", action="append", help="New fund for the final exam (repeatable)")
         if name == "rsistudy":
             p.add_argument("--exam-start", metavar="YYYY-MM-DD", help="First day of the exam (default: last 40%%)")
         if name == "paper":

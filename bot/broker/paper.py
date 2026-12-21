@@ -44,6 +44,12 @@ class PaperBroker(Broker):
     def has_pending(self, symbol: str) -> bool:
         return any(o.symbol == symbol for o in self._pending)
 
+    def pending_order(self, symbol: str) -> Order | None:
+        return next((o for o in self._pending if o.symbol == symbol), None)
+
+    def last_price(self, symbol: str) -> float:
+        return self._last_price[symbol]
+
     def get_cash(self) -> float:
         return self.cash
 

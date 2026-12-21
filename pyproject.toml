@@ -1,6 +1,6 @@
 [project]
 name = "algo-bot"
-version = "0.3.0"
+version = "0.4.0"
 description = "Modular algorithmic trading bot: backtesting and paper trading"
 requires-python = ">=3.10"
 

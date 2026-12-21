@@ -30,7 +30,9 @@ class FakeAlpaca:
             s = o["symbol"]
             if o["side"] == "buy":
                 qty = min(qty, int(self.cash // price))
-                self.cost[s], self.shares[s] = price, qty
+                have = self.shares.get(s, 0)
+                self.cost[s] = (self.cost.get(s, 0) * have + price * qty) / max(have + qty, 1)
+                self.shares[s] = have + qty
                 self.cash -= qty * price
             else:
                 assert self.shares.get(s, 0) >= qty, "sold shares it doesn't have"

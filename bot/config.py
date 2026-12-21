@@ -69,6 +69,22 @@ class WalkForwardConfig:
 
 
 @dataclass
+class LearningConfig:
+    """Only used when strategy.name is "team"."""
+    mode: str = "trial"                          # "none", "trial" or "on"
+    coach_halflife_days: float | None = None     # None = no coach
+    coach_by_fund: bool = False
+    scorer: str | None = None                    # "skip", "tilt" or None
+    risk_memory: str | None = "fund"             # "fund", "strategy", "both" or None
+    volatility_sizing: bool = True
+    min_trades: int = 100
+    study_every_days: int = 21
+    trial_days: int = 252
+    min_trade_pct: float = 0.005
+    practice_days: int = 1260
+
+
+@dataclass
 class PaperConfig:
     broker: str = "local"               # "local" or "alpaca_paper"
     state_file: str = "state/paper_state.json"
@@ -87,6 +103,7 @@ class Settings:
     sweep: dict[str, dict[str, list]] = field(default_factory=dict)
     walk_forward: WalkForwardConfig = field(default_factory=WalkForwardConfig)
     paper: PaperConfig = field(default_factory=PaperConfig)
+    learning: LearningConfig = field(default_factory=LearningConfig)
 
     def params_for(self, name: str) -> dict[str, Any]:
         """Settings for one strategy. `strategy.params` (if given) wins for the active one."""
@@ -143,6 +160,7 @@ def load_settings(path: str | Path) -> Settings:
         sweep=raw.get("sweep") or {},
         walk_forward=_section(WalkForwardConfig, raw, "walk_forward"),
         paper=_section(PaperConfig, raw, "paper"),
+        learning=_section(LearningConfig, raw, "learning"),
     )
 
     # ── validation ──
@@ -155,6 +173,7 @@ def load_settings(path: str | Path) -> Settings:
     if settings.broker.commission_per_trade < 0 or settings.broker.slippage_bps < 0:
         raise ValueError("Commission and slippage cannot be negative.")
     validate_risk(settings.risk)
+    validate_learning(settings.learning)
 
     wf = settings.walk_forward
     if wf.train_days < 60 or wf.test_days < 20:
@@ -162,6 +181,22 @@ def load_settings(path: str | Path) -> Settings:
     if settings.paper.broker not in ("local", "alpaca_paper"):
         raise ValueError(f"paper.broker must be 'local' or 'alpaca_paper' (got '{settings.paper.broker}').")
     return settings
+
+
+def validate_learning(c: LearningConfig) -> None:
+    if c.mode is False:            # YAML reads a bare `off` as False
+        c.mode = "none"
+    if c.mode not in ("none", "trial", "on"):
+        raise ValueError(f"learning.mode must be none, trial or on (got {c.mode!r}).")
+    if c.scorer not in (None, "skip", "tilt"):
+        raise ValueError(f"learning.scorer must be skip, tilt or null (got {c.scorer!r}).")
+    if c.risk_memory not in (None, "fund", "strategy", "both"):
+        raise ValueError(f"learning.risk_memory must be fund, strategy, both or null (got {c.risk_memory!r}).")
+    if c.coach_halflife_days is not None and c.coach_halflife_days < 5:
+        raise ValueError("learning.coach_halflife_days must be at least 5, or null.")
+    if c.min_trades < 30 or c.study_every_days < 1 or c.trial_days < 60 or c.practice_days < 0:
+        raise ValueError("learning: min_trades >= 30, study_every_days >= 1, trial_days >= 60, practice_days >= 0.")
+    _check_fraction("learning.min_trade_pct", c.min_trade_pct, allow_none=False)
 
 
 def validate_risk(r: RiskConfig) -> None:

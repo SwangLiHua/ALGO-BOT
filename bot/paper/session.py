@@ -26,8 +26,9 @@ import pandas as pd
 from bot.broker import AlpacaPaperBroker, Fill, PaperBroker
 from bot.config import Settings
 from bot.risk import RiskManager
-from bot.strategies import build_strategy
-from bot.trader import Trader
+from bot.learning import TeamTrader
+from bot.research.sweep import quiet
+from bot.runner import build_trader
 from bot.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -47,6 +48,7 @@ class PaperUpdate:
     halted: bool = False
     started: str = ""
     start_equity: float = 0.0
+    lessons: list[str] = field(default_factory=list)
 
 
 def drop_unfinished_day(bars: pd.DataFrame, now: datetime | None = None) -> pd.DataFrame:
@@ -77,7 +79,7 @@ def _save(path: Path, state: dict) -> None:
     """Write to a temporary file, then swap it in, so a crash can't leave half a file."""
     temp = path.with_suffix(".tmp")
     with open(temp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=1)
+        json.dump(state, f, indent=None if "memory" in state else 1)
         f.flush()
         os.fsync(f.fileno())
     os.replace(temp, path)
@@ -126,7 +128,9 @@ def _run(settings: Settings, bars: Mapping[str, pd.DataFrame], path: Path, repla
     broker = (AlpacaPaperBroker(symbols, transport) if alpaca
               else PaperBroker(b.starting_cash, b.commission_per_trade, b.slippage_bps))
     risk = RiskManager(settings.risk)
-    strategy_label = repr(build_strategy(settings.strategy.name, settings.params_for(settings.strategy.name)))
+    trader = build_trader(settings, broker, risk, symbols, 0.0 if alpaca else b.commission_per_trade)
+    learns = isinstance(trader, TeamTrader)
+    strategy_label = repr(trader.team if learns else trader.strategy)
 
     state = _load(path)
     if state is None:
@@ -155,13 +159,26 @@ def _run(settings: Settings, bars: Mapping[str, pd.DataFrame], path: Path, repla
                 raise ValueError(f"{s}: price history no longer covers {last_day.date()}.")
         todo = dates[dates > last_day]
 
+    if learns and len(todo):
+        # The memory only fits the exact team and symbols it was built with.
+        memory = state.get("memory")
+        if memory and memory["made_for"] == [strategy_label, symbols]:
+            trader.load_dict(memory["team"])
+            for s, df in bars.items():
+                known = df.loc[:last_day, "close"]
+                if len(known):
+                    trader.rescale(s, float(known.iloc[-1]))
+        else:
+            _practice(trader, bars, dates[dates < todo[0]], settings.learning.practice_days, bool(memory))
+
     if alpaca and len(todo):
         broker.check_ready(last)
         risk.day += len(todo) - 1          # days the bot was off still count toward cooldowns
+        if learns:
+            for ts in todo[:-1]:           # it can still learn from what it missed
+                trader.run_day(ts, {s: df.loc[:ts] for s, df in bars.items()}, act=False)
         todo = todo[-1:]                   # but never act on old signals
 
-    trader = Trader(build_strategy(settings.strategy.name, settings.params_for(settings.strategy.name)),
-                    broker, risk, symbols, b.slippage_bps, 0.0 if alpaca else b.commission_per_trade)
     fills: list[Fill] = []
     for ts in todo:
         equity, new = trader.run_day(ts, {s: df.loc[:ts] for s, df in bars.items()})
@@ -172,6 +189,11 @@ def _run(settings: Settings, bars: Mapping[str, pd.DataFrame], path: Path, repla
         state["equity"].append([ts.date().isoformat(), equity])
         state["broker"] = broker.to_dict()
         state["risk"] = risk.to_dict()
+        if learns:
+            state["memory"] = {"made_for": [strategy_label, symbols], "team": trader.to_dict()}
+            state["lessons"] = trader.lessons()
+        else:
+            state.pop("memory", None), state.pop("lessons", None)
         _save(path, state)
 
     if not state["equity"]:
@@ -193,7 +215,22 @@ def _run(settings: Settings, bars: Mapping[str, pd.DataFrame], path: Path, repla
         halted=risk.halted,
         started=state["started"],
         start_equity=state["equity"][0][1],
+        lessons=state.get("lessons", []),
     )
+
+
+def _practice(trader: TeamTrader, bars: Mapping[str, pd.DataFrame], past: pd.DatetimeIndex, days: int,
+              again: bool) -> None:
+    """Let the bot learn from history before its first real decision, day by day, without peeking ahead.
+    The account itself doesn't trade."""
+    ready = max(df.index[min(trader.team.warmup, len(df) - 1)] for df in bars.values())
+    past = past[past >= ready][-days:] if days else past[:0]
+    if len(past):
+        log.warning("%s Practicing on %d past days first; this can take a minute.",
+                    "The team or its symbols changed, so it starts learning again." if again else "First run.", len(past))
+    with quiet():
+        for ts in past:
+            trader.run_day(ts, {s: df.loc[:ts] for s, df in bars.items()}, act=False)
 
 
 def format_update(u: PaperUpdate) -> str:
@@ -211,6 +248,8 @@ def format_update(u: PaperUpdate) -> str:
     lines += [f"  Holding: {q} {s}, paid {paid:.2f}, now {now:.2f} ({now / paid - 1:+.1%})"
               for s, (q, paid, now) in u.positions.items()] or ["  Holding: nothing"]
     lines += [f"  At the next open: {w}" for w in u.waiting] or ["  At the next open: no orders"]
+    if u.lessons:
+        lines += ["", " What it has learned"] + [f"  {x}" for x in u.lessons]
     if u.halted:
         lines.append("  !! DRAWDOWN HALT is on. The bot won't buy again until you reset it.")
     return "\n".join(lines)

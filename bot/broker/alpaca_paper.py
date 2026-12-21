@@ -122,14 +122,14 @@ class AlpacaPaperBroker(Broker):
                 log.warning("%s %s order ended '%s' with %d of %d shares filled.",
                             order.symbol, order.side.value, status, qty, order.qty)
                 if order.side is Side.SELL:
-                    resell.append(order)
+                    resell.append((order, order.qty - qty))
             del self._pending[order_id]
         self.fills.extend(fills)
         self._refresh(bars)
-        for order in resell:                                        # an exit must not be forgotten
+        for order, missing in resell:                                        # an exit must not be forgotten
             pos = self.positions.get(order.symbol)
             if pos is not None and not self.has_pending(order.symbol):
-                self.submit_order(Order(order.symbol, Side.SELL, pos.qty, order.reason))
+                self.submit_order(Order(order.symbol, Side.SELL, min(missing, pos.qty), order.reason))
         return fills
 
     def _refresh(self, bars: Mapping[str, Mapping]) -> None:

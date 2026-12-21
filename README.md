@@ -19,11 +19,12 @@ python main.py compare             # all strategies side by side
 python main.py sweep               # try many settings, check the winner for luck
 python main.py walkforward         # the honest test: score on unseen data
 python main.py rsistudy            # does RSI improve the other strategies?
+python main.py learnstudy          # does learning from its own trades help?
 python main.py paper               # daily paper trading
 python -m pytest                   # run the tests (about a minute)
 ```
 
-Add `--symbol SPY` (repeatable) or `--strategy rsi_reversion` to any `main.py` command.
+Add `--symbol SPY` (repeatable) or `--strategy team` to any `main.py` command.
 
 ### Use real prices
 
@@ -64,8 +65,22 @@ strategy_params:
     rsi_level: 60
 ```
 
-It's **off by default**, because on real 2019-2026 prices it didn't clearly help any strategy.
+It's **off by default**, because on real 2019-2026 prices its effect was small enough to be luck.
 See [the study](docs/2026-12-21-rsi-study.md).
+
+## The team: a bot that learns from its trades
+
+Set `strategy.name: team` (or add `--strategy team`) and all five strategies trade together.
+
+1. **Scouts.** Each strategy also trades on its own background account, so the bot sees how every trade ended.
+2. **Risk memory.** After each finished trade it remembers how big the win or loss was. Funds with wild results get
+   smaller bets, calm ones get bigger bets. It doesn't try to guess which trade will win, because in testing every
+   learner that tried did worse than not learning at all.
+3. **Trial mode.** Learning has to earn the job. The account follows the plain team (equal money, no learning) and
+   switches to the learner only while the learner has beaten it over the past year.
+
+`paper` prints what it has learned each day. On its first run it practices on about 5 years of past prices first.
+Results and caveats: [can the bot learn?](docs/2026-12-21-learning-study.md)
 
 ## Safety rules (`risk:` in the settings)
 
@@ -93,7 +108,7 @@ Run this once per trading day, **after 4:15 pm New York time**:
 python main.py paper --update      # --update downloads the newest prices first
 ```
 
-The bot remembers its positions in `state/paper_state.json`. Running it twice is harmless,
+The bot remembers its positions, and what the team has learned, in `state/paper_state.json`. Running it twice is harmless,
 and if you miss days it catches up. To start over (also after a drawdown halt), delete that file.
 To see it work on demo data: `python main.py paper --replay-from 2023-01-03`.
 
@@ -130,7 +145,8 @@ so they can't drift apart.
 | `bot/risk/` | How much to buy, when to get out, when to stop |
 | `bot/broker/` | Simulated broker and Alpaca paper connection |
 | `bot/backtest/` | Replays history, computes statistics |
-| `bot/research/` | Parameter sweep, luck check, walk-forward, RSI study |
+| `bot/learning/` | The team: risk memory, coach, trade scorer, trial mode |
+| `bot/research/` | Parameter sweep, luck check, walk-forward, RSI and learning studies |
 | `docs/` | Study results |
 | `bot/paper/` | Daily paper trading with saved memory |
 | `bot/report/` | HTML report |
@@ -167,6 +183,7 @@ so they can't drift apart.
 
 - [x] RSI strategy and side-by-side comparison
 - [x] Breakout, Bollinger and 200-day trend strategies, RSI helper, and a study on real prices
+- [x] A team of all strategies that learns from its own trades
 - [x] Shared-cash portfolio
 - [x] Parameter sweep with luck check
 - [x] Walk-forward testing

@@ -37,6 +37,7 @@ class BacktestResult:
     halted: bool = False
     symbols: list[str] = field(default_factory=list)
     invested_curve: pd.Series | None = None
+    trader: object | None = None          # the team, if there was one, so it can explain itself
 
     def trades_frame(self) -> pd.DataFrame:
         columns = list(ClosedTrade.__dataclass_fields__)
@@ -57,12 +58,12 @@ def buy_and_hold(bars: Mapping[str, pd.DataFrame], dates: pd.DatetimeIndex, cash
 
 class BacktestEngine:
     def __init__(self, strategy: Strategy, broker: PaperBroker, risk: RiskManager,
-                 symbol: str | list[str], slippage_bps: float = 0.0):
+                 symbol: str | list[str], slippage_bps: float = 0.0, trader=None):
         self.strategy = strategy
         self.broker = broker
         self.risk = risk
         self.symbols = [symbol] if isinstance(symbol, str) else list(symbol)
-        self.trader = Trader(strategy, broker, risk, self.symbols, slippage_bps, broker.commission)
+        self.trader = trader or Trader(strategy, broker, risk, self.symbols, slippage_bps, broker.commission)
 
     def run(self, bars: pd.DataFrame | Mapping[str, pd.DataFrame],
             trade_start: pd.Timestamp | None = None, close_at_end: bool = False) -> BacktestResult:
