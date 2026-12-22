@@ -1,0 +1,43 @@
+# ─────────────────────────────────────────────────────────────
+# Paper trading (fake money) on REAL prices.
+#   python main.py paper --update --config config/paper.yaml
+# config/settings.yaml explains every setting. Anything left out here uses the bot's default.
+# Changing the symbols or the strategy settings makes the team start learning again.
+# ─────────────────────────────────────────────────────────────
+
+# US stocks (large, tech, small), foreign stocks, long-term government bonds, gold, energy, banks
+symbols: [SPY, QQQ, IWM, EFA, TLT, GLD, XLE, XLF]
+
+data:
+  csv_dir: data/raw
+  start: "2007-02-07"         # as far back as the study of these funds went
+
+broker:
+  starting_cash: 10000
+  slippage_bps: 5
+
+strategy:
+  name: team                  # all five strategies together
+
+strategy_params:
+  sma_crossover: {fast_window: 20, slow_window: 50}
+  rsi_reversion: {period: 14, oversold: 30, exit_level: 55}
+  breakout: {entry_days: 55, exit_days: 20}
+  bollinger: {window: 20, width: 2.0}
+  trend_200: {window: 200}
+
+risk:
+  max_position_pct: 0.33
+  max_open_positions: 8       # one per fund: the team is built to spread across all of them
+  stop_loss_pct: 0.08
+  max_drawdown_halt_pct: 0.25
+
+learning:
+  mode: trial                 # the learner only decides while it's beating the plain team
+  risk_memory: fund
+  volatility_sizing: true
+  practice_days: 1260
+
+paper:
+  broker: local
+  state_file: state/paper_real.json

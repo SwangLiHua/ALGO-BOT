@@ -292,3 +292,16 @@ def test_a_cancelled_trim_sells_only_what_was_meant():
     assert broker.get_position("F0").qty == 20 and broker.has_pending("F0")
     evening(13)
     assert broker.get_position("F0").qty == 15 and not broker.has_pending("F0")
+
+
+@pytest.mark.parametrize("limit", [1, 2, None])
+def test_the_team_obeys_the_position_limit(limit):
+    s, bars = settings(mode="trial"), market(420)
+    s.risk.max_open_positions = limit
+    broker = PaperBroker(10_000, 0, 5)
+    trader = build_trader(s, broker, RiskManager(s.risk), list(bars), 0)
+    most = 0
+    for ts in bars["F0"].index[210:]:
+        trader.run_day(ts, {k: df.loc[:ts] for k, df in bars.items()})
+        most = max(most, len(broker.open_symbols()))
+    assert most == (limit or 3)
