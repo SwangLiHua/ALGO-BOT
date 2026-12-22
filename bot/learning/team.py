@@ -282,8 +282,8 @@ class TeamTrader:
             wild = sorted(((self.memory.wildness("", s) if self.memory.by == "fund" else
                             sum(self.memory.wildness(n, s) for n in self.names) / len(self.names), s)
                            for s in self.symbols), reverse=True)
-            lines.append("Risk memory, trade sizes compared with normal: " + ", ".join(f"{s} {w:.1f}x" for w, s in wild))
-            lines.append(f"  So it bets less on {wild[0][1]} and more on {wild[-1][1]}")
+            lines.append("Risk memory, how big its wins and losses are compared with normal: " + ", ".join(f"{s} {w:.1f}x" for w, s in wild))
+            lines.append(f"  So it bets the least on {wild[0][1]} and the most on {wild[-1][1]}")
         if self.cfg.mode == "trial":
             lines.append(f"Past {len(self.track) - 1} days: learner Sharpe {self._sharpe(1):.2f}, "
                          f"plain team {self._sharpe(0):.2f}")
