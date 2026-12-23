@@ -56,8 +56,9 @@ class Team:
 
 
 def follow(broker: Broker, targets: dict[str, float], prices: dict[str, float], equity: float,
-           slippage: float, commission: float, min_trade: float) -> None:
-    """Place the orders that move an account to its targets (share of the account per symbol)."""
+           slippage: float, commission: float, min_trade: float, free_slots: int | None = None) -> None:
+    """Place the orders that move an account to its targets (share of the account per symbol).
+    `free_slots` is how many new symbols it may still buy (None = no limit); the first listed go first."""
     changes = {}
     for symbol, price in prices.items():
         if broker.has_pending(symbol):
@@ -75,8 +76,13 @@ def follow(broker: Broker, targets: dict[str, float], prices: dict[str, float], 
         if want > have:
             price = prices[symbol] * (1 + slippage)
             qty = min(want - have, max(int((cash - commission) // price), 0))
+            if have == 0 and free_slots is not None and free_slots <= 0:
+                log.info("BUY %s skipped (position limit)", symbol)
+                continue
             if qty > 0:
                 broker.submit_order(Order(symbol, Side.BUY, qty, "team: buy"))
+                if have == 0 and free_slots is not None:
+                    free_slots -= 1
                 cash -= qty * price + commission
 
 
@@ -137,7 +143,10 @@ class TeamTrader:
             return equity, fills
         cap = self.risk.config.max_position_pct
         targets = {s: min(w, cap) for s, w in (learned if self.in_control else plain).items()}
-        follow(self.broker, targets, prices, equity, self.slippage, self.commission, self.cfg.min_trade_pct)
+        limit = self.risk.config.max_open_positions
+        used = sum(self.broker.get_position(s) is not None or self.broker.has_pending(s) for s in self.symbols)
+        follow(self.broker, targets, prices, equity, self.slippage, self.commission, self.cfg.min_trade_pct,
+               None if limit is None else limit - used)
         return equity, fills
 
     def _scouts_trade(self, ts: pd.Timestamp, history: Mapping[str, pd.DataFrame]) -> None:

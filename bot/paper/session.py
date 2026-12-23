@@ -151,6 +151,11 @@ def _run(settings: Settings, bars: Mapping[str, pd.DataFrame], path: Path, repla
             raise ValueError(f"The bot still holds {orphans}, which are missing from `symbols`. "
                              f"Put them back so it can manage (and sell) them.")
         last_day = pd.Timestamp(state["last_day"])
+        gaps = [s for s, df in bars.items() if len(df) and df.index[0] < last_day and last_day not in df.index]
+        if gaps:
+            # Comparing with an earlier day instead would look like a dividend and change the holdings.
+            raise ValueError(f"The prices for {gaps} are missing {last_day.date()}, a day the bot already handled. "
+                             f"Nothing was changed; download the prices again later.")
         for s, df in bars.items():
             known = df.loc[:last_day, "close"]
             if len(known):

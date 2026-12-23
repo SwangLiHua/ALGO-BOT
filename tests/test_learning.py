@@ -292,3 +292,27 @@ def test_a_cancelled_trim_sells_only_what_was_meant():
     assert broker.get_position("F0").qty == 20 and broker.has_pending("F0")
     evening(13)
     assert broker.get_position("F0").qty == 15 and not broker.has_pending("F0")
+
+
+@pytest.mark.parametrize("limit", [1, 2, None])
+def test_the_team_obeys_the_position_limit(limit):
+    s, bars = settings(mode="trial"), market(420)
+    s.risk.max_open_positions = limit
+    broker = PaperBroker(10_000, 0, 5)
+    trader = build_trader(s, broker, RiskManager(s.risk), list(bars), 0)
+    most = 0
+    for ts in bars["F0"].index[210:]:
+        trader.run_day(ts, {k: df.loc[:ts] for k, df in bars.items()})
+        most = max(most, len(broker.open_symbols()))
+    assert most == (limit or 3)
+
+
+def test_a_handled_day_missing_from_new_prices_stops_the_bot_untouched(tmp_path):
+    bars, s = market(420), settings(tmp_path)
+    run_paper(s, upto(bars, 400))
+    before = state_of(s)
+    gap = {k: df.drop(df.index[399]) for k, df in upto(bars, 402).items()}
+    with pytest.raises(ValueError, match="missing"):
+        run_paper(s, gap)
+    assert state_of(s) == before
+    assert len(run_paper(s, upto(bars, 402)).days) == 2          # it catches up once the day is back
