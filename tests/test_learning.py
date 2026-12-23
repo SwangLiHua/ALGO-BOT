@@ -305,3 +305,14 @@ def test_the_team_obeys_the_position_limit(limit):
         trader.run_day(ts, {k: df.loc[:ts] for k, df in bars.items()})
         most = max(most, len(broker.open_symbols()))
     assert most == (limit or 3)
+
+
+def test_a_handled_day_missing_from_new_prices_stops_the_bot_untouched(tmp_path):
+    bars, s = market(420), settings(tmp_path)
+    run_paper(s, upto(bars, 400))
+    before = state_of(s)
+    gap = {k: df.drop(df.index[399]) for k, df in upto(bars, 402).items()}
+    with pytest.raises(ValueError, match="missing"):
+        run_paper(s, gap)
+    assert state_of(s) == before
+    assert len(run_paper(s, upto(bars, 402)).days) == 2          # it catches up once the day is back

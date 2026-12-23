@@ -17,10 +17,19 @@ HISTORY = make_bars([100.0 + i % 7 for i in range(4500)], start="2007-02-07")
 @pytest.fixture
 def yahoo(monkeypatch):
     """Records what was asked for; `oldest` pretends Yahoo has nothing before that day."""
-    fake = types.SimpleNamespace(asked=[], oldest="2000-01-01")
+    fake = types.SimpleNamespace(asked=[], oldest="2000-01-01", blank=None, ticks=78)
 
-    def fetch(symbol, start, end=None, **_):
+    def fetch(symbol, start, end=None, interval="1d", **_):
+        if interval == "5m":
+            times = pd.date_range(f"{start} 14:30", periods=fake.ticks, freq="5min", tz="UTC")
+            price = pd.Series([50.0 + i / 100 for i in range(fake.ticks)], index=times)
+            return pd.DataFrame({"Open": price, "High": price + 1, "Low": price - 1, "Close": price, "Volume": 10.0})
         fake.asked.append(start)
+        if fake.blank is not None:
+            table = HISTORY.rename(columns=str.title).assign(Dividends=0.0)
+            table.loc[fake.blank, ["Open", "High", "Low", "Close", "Volume"]] = float("nan")
+            table.loc[table.index[-1], "Dividends"] = fake.dividend
+            return table
         return HISTORY.loc[max(pd.Timestamp(start), pd.Timestamp(fake.oldest)):].rename(columns=str.title)
 
     fake.download = fetch
@@ -49,6 +58,30 @@ def test_a_short_answer_from_yahoo_does_not_replace_the_file(tmp_path, yahoo):
     with pytest.raises(ValueError, match="old file was kept"):
         download(["SPY"], tmp_path, "2015-01-01", keep_history=True)
     assert (tmp_path / "SPY.csv").read_bytes() == before
+
+
+@pytest.mark.parametrize("dividend", [0.0, 1.0])
+def test_a_blank_day_is_rebuilt_from_5_minute_prices(tmp_path, yahoo, dividend):
+    yahoo.blank, yahoo.dividend = HISTORY.index[-2], dividend
+    download(["SPY"], tmp_path, "2007-02-07")
+    day = load_bars("SPY", tmp_path).loc[yahoo.blank]
+    keep = 1 - dividend / 50.77                              # a dividend paid later lowers the older price
+    assert day["open"] == pytest.approx(50 * keep) and day["close"] == pytest.approx(50.77 * keep)
+    assert day["high"] == pytest.approx(51.77 * keep) and day["low"] == pytest.approx(49 * keep)
+    assert day["volume"] == 780
+
+
+def test_a_blank_day_that_cannot_be_rebuilt_stops_the_download(tmp_path, yahoo):
+    yahoo.blank, yahoo.dividend, yahoo.ticks = HISTORY.index[-2], 0.0, 5
+    with pytest.raises(ValueError, match="try again later"):
+        download(["SPY"], tmp_path, "2007-02-07")
+    assert not (tmp_path / "SPY.csv").exists()
+
+
+def test_an_old_blank_day_is_skipped(tmp_path, yahoo):
+    yahoo.blank, yahoo.dividend, yahoo.ticks = HISTORY.index[100], 0.0, 0
+    download(["SPY"], tmp_path, "2007-02-07")
+    assert len(load_bars("SPY", tmp_path)) == len(HISTORY) - 1
 
 
 def test_paper_update_asks_to_keep_history(tmp_path, monkeypatch):
