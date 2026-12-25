@@ -6,6 +6,7 @@
     python main.py walkforward                   the honest test, on unseen data
     python main.py rsistudy                      does RSI improve the other strategies?
     python main.py learnstudy                    does learning from its own trades help?
+    python main.py teamstudy                     would a new strategy improve the team?
     python main.py paper                         daily paper trading (fake money)
 
 Add --symbol SPY (repeatable) or --strategy team to any of them.
@@ -21,10 +22,11 @@ from pathlib import Path
 from bot.backtest import BacktestResult, format_comparison, format_report
 from bot.config import Settings, load_settings
 from bot.report import build_html
-from bot.research import run_learning_study, run_rsi_study, run_sweep, run_walk_forward
+from bot.research import run_learning_study, run_rsi_study, run_sweep, run_team_study, run_walk_forward
 from bot.research.learning_study import format_learning_study
 from bot.research.rsi_study import format_rsi_study
-from bot.research.sweep import format_sweep
+from bot.research.sweep import format_sweep, quiet
+from bot.research.team_study import format_team_study
 from bot.research.walk_forward import format_walk_forward
 from bot.runner import backtest, load_all
 from bot.strategies import STRATEGIES
@@ -61,8 +63,10 @@ def cmd_backtest(args, settings: Settings, bars) -> None:
 
 
 def cmd_compare(args, settings: Settings, bars) -> None:
+    with quiet():                      # eight strategies would otherwise print every single trade
+        results = {name: backtest(settings, bars, name).metrics for name in [*STRATEGIES, "team"]}
     print("\n Same prices, same risk rules, different strategies\n")
-    print(format_comparison({name: backtest(settings, bars, name).metrics for name in [*STRATEGIES, "team"]}))
+    print(format_comparison(results))
 
 
 def cmd_sweep(args, settings: Settings, bars) -> None:
@@ -77,9 +81,16 @@ def cmd_rsistudy(args, settings: Settings, bars) -> None:
     print("\n" + format_rsi_study(*run_rsi_study(settings, bars, args.exam_start)))
 
 
+def exam_bars(args, settings: Settings):
+    return load_all(settings, [s.upper() for s in args.exam_symbol]) if args.exam_symbol else None
+
+
 def cmd_learnstudy(args, settings: Settings, bars) -> None:
-    exam = load_all(settings, [s.upper() for s in args.exam_symbol]) if args.exam_symbol else None
-    print("\n" + format_learning_study(run_learning_study(settings, bars, exam)))
+    print("\n" + format_learning_study(run_learning_study(settings, bars, exam_bars(args, settings))))
+
+
+def cmd_teamstudy(args, settings: Settings, bars) -> None:
+    print("\n" + format_team_study(run_team_study(settings, bars, exam_bars(args, settings))))
 
 
 def cmd_paper(args, settings: Settings, bars) -> None:
@@ -99,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         "walkforward": (cmd_walkforward, "Choose settings on old data, score them on unseen data"),
         "rsistudy": (cmd_rsistudy, "Test every strategy with and without the RSI helper"),
         "learnstudy": (cmd_learnstudy, "Test whether learning from its own trades helps"),
+        "teamstudy": (cmd_teamstudy, "Test whether a new strategy would improve the team"),
         "paper": (cmd_paper, "Handle new trading days with fake money (run once a day)"),
     }
     for name, (_, text) in commands.items():
@@ -108,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--strategy", choices=[*sorted(STRATEGIES), "team"], help="Override the strategy")
         if name == "backtest":
             p.add_argument("--no-save", action="store_true", help="Don't write result files")
-        if name == "learnstudy":
+        if name in ("learnstudy", "teamstudy"):
             p.add_argument("--exam-symbol", action="append", help="New fund for the final exam (repeatable)")
         if name == "rsistudy":
             p.add_argument("--exam-start", metavar="YYYY-MM-DD", help="First day of the exam (default: last 40%%)")
