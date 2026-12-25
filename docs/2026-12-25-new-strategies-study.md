@@ -76,6 +76,8 @@ Costs do most of the damage, because it trades so often: about 3,700 trades, aga
 - The practice and exam funds lived through the same years, so this isn't two fully separate tests.
 - The research behind `fund_rotation` picked its settings on data up to March 2026, so part of this period had already
   helped to choose them. The `panic_dip` rule has been fixed since 2013, and `yearly_trend` since 2012.
+- Yahoo hadn't published the 24 December prices yet, so that one day was rebuilt from 5-minute prices and can be about
+  0.1% off. Leaving the day out gives the same results.
 - Cash earns nothing in the bot. With interest rates at 4% and more, real cash would earn something.
 
 ## Run it again
