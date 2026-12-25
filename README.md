@@ -20,6 +20,7 @@ python main.py sweep               # try many settings, check the winner for luc
 python main.py walkforward         # the honest test: score on unseen data
 python main.py rsistudy            # does RSI improve the other strategies?
 python main.py learnstudy          # does learning from its own trades help?
+python main.py teamstudy           # would a new strategy improve the team?
 python main.py paper               # daily paper trading
 python -m pytest                   # run the tests (about a minute)
 ```
@@ -53,10 +54,17 @@ Most ideas die at step 2 or 3. That's the tools doing their job.
 | `breakout` | New 55-day high | New 20-day low | False breakouts |
 | `bollinger` | Unusually sharp dip (2 standard deviations) | Back at the 20-day average | Crashes |
 | `trend_200` | Price is above its 200-day average | Price is below it | Wobbling around the average |
+| `yearly_trend` | Higher than a year ago (checked monthly) | Lower than a year ago | Reacts late to a crash |
+| `fund_rotation` | Among the 3 strongest funds and going up (checked weekly) | No longer in the top 3, or falling | Leaders that keep changing |
+| `panic_dip` | Closed near its low of the day | The next day, unless it happens again | Trades a lot, so costs hurt |
+
+The last three were added in December 2026. On funds they had never seen they added almost nothing to the team, so they
+aren't in it. See [the study](docs/2026-12-25-new-strategies-study.md). `fund_rotation` compares your symbols with each
+other, so it needs several and can't use the RSI helper.
 
 ### RSI as a helper
 
-Any strategy can ask RSI for a second opinion before it buys. In `config/settings.yaml`:
+Any other strategy can ask RSI for a second opinion before it buys. In `config/settings.yaml`:
 
 ```yaml
 strategy_params:
@@ -70,7 +78,8 @@ See [the study](docs/2026-12-21-rsi-study.md).
 
 ## The team: a bot that learns from its trades
 
-Set `strategy.name: team` (or add `--strategy team`) and all five strategies trade together.
+Set `strategy.name: team` (or add `--strategy team`) and several strategies trade together. `strategy.team` lists who's
+in it: the first five in the table, unless you change it. A new team has to learn from scratch.
 
 1. **Scouts.** Each strategy also trades on its own background account, so the bot sees how every trade ended.
 2. **Risk memory.** After each finished trade it remembers how big the win or loss was. Funds with wild results get
@@ -146,7 +155,7 @@ so they can't drift apart.
 | `bot/broker/` | Simulated broker and Alpaca paper connection |
 | `bot/backtest/` | Replays history, computes statistics |
 | `bot/learning/` | The team: risk memory, coach, trade scorer, trial mode |
-| `bot/research/` | Parameter sweep, luck check, walk-forward, RSI and learning studies |
+| `bot/research/` | Parameter sweep, luck check, walk-forward, RSI, learning and team studies |
 | `docs/` | Study results |
 | `bot/paper/` | Daily paper trading with saved memory |
 | `bot/report/` | HTML report |
@@ -171,6 +180,8 @@ so they can't drift apart.
 2. Add it to `STRATEGIES` in `bot/strategies/__init__.py`.
 3. Add its settings under `strategy_params` and `sweep` in `config/settings.yaml`.
 4. Add a test.
+5. Run `python main.py teamstudy --exam-symbol ...` to see if it would improve the team. It never joins by itself:
+   add it to `strategy.team` if it earns a place.
 
 ## Limits to know about
 
@@ -184,6 +195,7 @@ so they can't drift apart.
 - [x] RSI strategy and side-by-side comparison
 - [x] Breakout, Bollinger and 200-day trend strategies, RSI helper, and a study on real prices
 - [x] A team of all strategies that learns from its own trades
+- [x] Yearly trend, fund rotation and panic dip, tested for the team (not switched on)
 - [x] Shared-cash portfolio
 - [x] Parameter sweep with luck check
 - [x] Walk-forward testing

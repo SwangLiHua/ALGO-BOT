@@ -1,4 +1,4 @@
-"""The team: all strategies together, with or without learning.
+"""The team: several strategies together, with or without learning.
 
 Who's who (all of them use fake money except, one day, maybe the last):
   scouts    one background account per strategy. They always take every trade, so the bot also
