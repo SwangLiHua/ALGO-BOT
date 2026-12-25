@@ -69,11 +69,9 @@ class Trader:
             return equity, fills
 
         # 3. exits
-        signals: dict[str, Signal] = {}
-        for symbol in self.symbols:
-            if symbol not in today or self.broker.has_pending(symbol):
-                continue
-            signals[symbol] = self.strategy.generate_signal(history[symbol])
+        ready = [s for s in self.symbols if s in today and not self.broker.has_pending(s)]
+        signals = self.strategy.generate_signals(history, ready)
+        for symbol in ready:
             if signals[symbol] is not Signal.HOLD:
                 log.debug("%s %s signal: %s", ts.date(), symbol, signals[symbol].value)
             pos = self.broker.get_position(symbol)

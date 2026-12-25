@@ -13,7 +13,7 @@ from bot.config import Settings
 from bot.data import load_bars
 from bot.learning import Team, TeamTrader
 from bot.risk import RiskManager
-from bot.strategies import STRATEGIES, build_strategy
+from bot.strategies import build_strategy
 from bot.trader import Trader
 
 
@@ -23,7 +23,7 @@ def load_all(settings: Settings, symbols: list[str]) -> dict[str, pd.DataFrame]:
 
 
 def build_team(settings: Settings) -> Team:
-    return Team({n: build_strategy(n, settings.params_for(n)) for n in STRATEGIES}, settings.learning)
+    return Team({n: build_strategy(n, settings.params_for(n)) for n in settings.strategy.team}, settings.learning)
 
 
 def build_trader(settings: Settings, broker, risk: RiskManager, symbols: list[str], commission: float):

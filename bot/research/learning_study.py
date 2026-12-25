@@ -60,13 +60,13 @@ class LearningStudy:
     verdict: str = ""
 
 
-def run_team(settings: Settings, bars: Mapping[str, pd.DataFrame], **learning) -> BacktestResult:
+def run_team(settings: Settings, bars: Mapping[str, pd.DataFrame], warmup_days: int = 210, **learning) -> BacktestResult:
     """One team backtest. mode="none" gives the plain team, "on" lets the learner decide everything."""
     s = study_settings(settings, len(bars))
     s = replace(s, risk=replace(s.risk, max_position_pct=1.0), learning=replace(LearningConfig(), **{**_OFF, **learning}))
     first = max(df.index[0] for df in bars.values())
     dates = next(iter(bars.values())).index
-    start = dates[dates >= first][210]
+    start = dates[dates >= first][warmup_days]
     with quiet():
         return backtest(s, bars, "team", trade_start=start)
 
