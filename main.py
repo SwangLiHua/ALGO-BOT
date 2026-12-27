@@ -129,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
                 if any(s.startswith("DEMO") for s in symbols):
                     raise ValueError("DEMO prices are fake and can't be updated. Set real symbols first (see README).")
                 from bot.data.download import download
-                download(symbols, settings.data.csv_dir, settings.data.start or "2015-01-01")
+                download(symbols, settings.data.csv_dir, settings.data.start or "2015-01-01",
+                         keep_history=True)
         commands[args.command][0](args, settings, load_all(settings, symbols))
     except (ValueError, FileNotFoundError, ConnectionError) as exc:
         print(f"\nError: {exc}", file=sys.stderr)

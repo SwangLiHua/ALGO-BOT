@@ -30,10 +30,11 @@ Add `--symbol SPY` (repeatable) or `--strategy team` to any `main.py` command.
 
 ```bash
 pip install yfinance
-python scripts/download_data.py SPY QQQ --start 2010-01-01
+python scripts/download_data.py SPY QQQ IWM EFA TLT GLD XLE XLF --start 2007-02-07
+python main.py backtest --config config/paper.yaml
 ```
 
-Then in `config/settings.yaml` set `symbols: [SPY, QQQ]` and `data.csv_dir: data/raw`.
+`config/paper.yaml` holds the real-price setup: those 8 funds and the learning team.
 
 ## The order to do things in
 
@@ -105,11 +106,11 @@ drop can lose more than the stop-loss percentage.
 Run this once per trading day, **after 4:15 pm New York time**:
 
 ```bash
-python main.py paper --update      # --update downloads the newest prices first
+python main.py paper --update --config config/paper.yaml     # --update downloads the newest prices first
 ```
 
-The bot remembers its positions, and what the team has learned, in `state/paper_state.json`. Running it twice is harmless,
-and if you miss days it catches up. To start over (also after a drawdown halt), delete that file.
+The bot remembers its positions, and what the team has learned, in the `state/` folder. Running it twice is harmless,
+and if you miss days it catches up. To start over (also after a drawdown halt), delete the file there.
 To see it work on demo data: `python main.py paper --replay-from 2023-01-03`.
 
 ### Optional: Alpaca paper account
@@ -139,7 +140,8 @@ so they can't drift apart.
 
 | Path | What it does |
 |---|---|
-| `config/settings.yaml` | Every setting |
+| `config/settings.yaml` | Every setting, on demo prices |
+| `config/paper.yaml` | The settings for paper trading on real prices |
 | `bot/trader.py` | The daily routine |
 | `bot/strategies/` | When to buy and sell |
 | `bot/risk/` | How much to buy, when to get out, when to stop |
