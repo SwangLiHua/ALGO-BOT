@@ -24,7 +24,10 @@ broker:
 
 strategy:
   name: sma_crossover         # sma_crossover, rsi_reversion, breakout, bollinger, trend_200
-                              # or team (all five together, and it learns)
+                              # yearly_trend, fund_rotation, panic_dip
+                              # or team (several together, and it learns)
+  # Who's in the team. Changing this makes a running paper account learn from scratch.
+  team: [sma_crossover, rsi_reversion, breakout, bollinger, trend_200]
 
 strategy_params:
   sma_crossover:
@@ -42,6 +45,14 @@ strategy_params:
     width: 2.0                # how unusual a dip must be (standard deviations)
   trend_200:
     window: 200               # own it only above its 200-day average
+  yearly_trend:
+    lookback_days: 252        # own it only while it's higher than this many days ago (252 = a year)
+  fund_rotation:              # compares your symbols with each other, so give it several
+    hold: 3                   # own the strongest 3
+    short_days: 50            # strength = average of the 10-week...
+    long_days: 125            # ...and 25-week return
+  panic_dip:
+    threshold: 0.10           # buy when the close is in the bottom 10% of the day's range
 
   # RSI as a helper: add these lines under any strategy above.
   #   rsi_mode: confirm       # confirm or dont_chase; null = off
@@ -86,6 +97,12 @@ sweep:
     width: [1.5, 2.0, 2.5]
   trend_200:
     window: [100, 150, 200, 250]
+  yearly_trend:
+    lookback_days: [126, 189, 252]
+  fund_rotation:
+    hold: [2, 3, 4]
+  panic_dip:
+    threshold: [0.05, 0.1, 0.2]
 
 walk_forward:
   train_days: 504             # about 2 years to choose settings

@@ -104,7 +104,8 @@ def judge(study_gap: float, exam_gap: float, gap_low: float, changed: bool) -> s
 
 def run_rsi_study(settings: Settings, bars: Mapping[str, pd.DataFrame], exam_start: str | pd.Timestamp | None = None,
                   strategies: list[str] | None = None) -> tuple[list[StudyRow], pd.Timestamp]:
-    names = strategies or [n for n in STRATEGIES if n != "rsi_reversion"]     # that one already IS RSI
+    # rsi_reversion already IS RSI, and the helper can't be used when funds are compared.
+    names = strategies or [n for n, cls in STRATEGIES.items() if n != "rsi_reversion" and not cls.compares_funds]
     settings = study_settings(settings, len(bars))
     first = max(df.index[0] for df in bars.values())
     dates = pd.DatetimeIndex(sorted(set().union(*(df.index for df in bars.values()))))

@@ -12,7 +12,8 @@ from tests.helpers import make_bars, make_settings
 from tests.test_paper import expected_fills, fills_in, market, run_paper, state_of, upto
 
 B, S, H = Signal.BUY, Signal.SELL, Signal.HOLD
-HELPED_VERSIONS = [(name, v) for name in STRATEGIES if name != "rsi_reversion" for v in rsi_versions(name)[::2]]
+HELPED_VERSIONS = [(name, v) for name, cls in STRATEGIES.items() if name != "rsi_reversion" and not cls.compares_funds
+                   for v in rsi_versions(name)[::2]]
 
 
 def signals(strategy, bars):

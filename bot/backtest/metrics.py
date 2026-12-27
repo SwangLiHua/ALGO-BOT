@@ -135,21 +135,17 @@ def format_report(symbol: str, strategy: str, m: dict[str, float]) -> str:
 
 
 def format_comparison(metrics: dict[str, dict[str, float]]) -> str:
-    """Several strategies side by side, with buy & hold as the last column."""
-    names = list(metrics)
-    first = metrics[names[0]]
-    rows = [
-        ("Total return", "total_return", _pct, first["benchmark_return"]),
-        ("Sharpe ratio", "sharpe", _num, first["benchmark_sharpe"]),
-        ("Max drawdown", "max_drawdown", lambda x: f"-{x * 100:.2f}%", first["benchmark_max_drawdown"]),
-        ("Time invested", "time_invested", lambda x: _pct(x).lstrip("+"), 1.0),
-        ("Closed trades", "num_trades", lambda x: str(int(x)), None),
-        ("Win rate", "win_rate", lambda x: _pct(x).lstrip("+"), None),
-        ("Profit factor", "profit_factor", _num, None),
-    ]
-    header = f"  {'':<14}" + "".join(f"{n:>15}" for n in names) + f"{'buy & hold':>14}"
+    """One line per strategy, with buy & hold at the bottom."""
+    columns = [("return", "total_return", _pct), ("Sharpe", "sharpe", _num),
+               ("worst drop", "max_drawdown", lambda x: f"-{x * 100:.2f}%"),
+               ("invested", "time_invested", lambda x: _pct(x).lstrip("+")),
+               ("trades", "num_trades", lambda x: str(int(x))),
+               ("win rate", "win_rate", lambda x: _pct(x).lstrip("+")), ("profit factor", "profit_factor", _num)]
+    first = next(iter(metrics.values()))
+    hold = {"total_return": first["benchmark_return"], "sharpe": first["benchmark_sharpe"],
+            "max_drawdown": first["benchmark_max_drawdown"], "time_invested": 1.0}
+    header = f"  {'':<15}" + "".join(f"{label:>14}" for label, _, _ in columns)
     lines = [header, "  " + "-" * (len(header) - 2)]
-    for label, key, fmt, bench in rows:
-        cells = "".join(f"{fmt(metrics[n][key]):>15}" for n in names)
-        lines.append(f"  {label:<14}{cells}{fmt(bench) if bench is not None else '-':>14}")
+    for name, m in [*metrics.items(), ("buy & hold", hold)]:
+        lines.append(f"  {name:<15}" + "".join(f"{fmt(m[key]) if key in m else '-':>14}" for _, key, fmt in columns))
     return "\n".join(lines)

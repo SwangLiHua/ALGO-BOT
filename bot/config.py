@@ -13,6 +13,9 @@ from typing import Any
 import yaml
 
 
+DEFAULT_TEAM = ("sma_crossover", "rsi_reversion", "breakout", "bollinger", "trend_200")
+
+
 @dataclass
 class DataConfig:
     source: str = "csv"
@@ -33,6 +36,9 @@ class BrokerConfig:
 class StrategyConfig:
     name: str = "sma_crossover"
     params: dict[str, Any] = field(default_factory=dict)
+    # Who trades when name is "team". New strategies have to be added here by hand, because
+    # changing the team makes a running paper account learn from scratch.
+    team: list[str] = field(default_factory=lambda: list(DEFAULT_TEAM))
 
 
 @dataclass
@@ -172,6 +178,9 @@ def load_settings(path: str | Path) -> Settings:
         raise ValueError("broker.starting_cash must be positive.")
     if settings.broker.commission_per_trade < 0 or settings.broker.slippage_bps < 0:
         raise ValueError("Commission and slippage cannot be negative.")
+    team = settings.strategy.team
+    if not isinstance(team, list) or not team or len(set(map(str, team))) != len(team):
+        raise ValueError(f"strategy.team must list at least one strategy, each once (got {team!r}).")
     validate_risk(settings.risk)
     validate_learning(settings.learning)
 
